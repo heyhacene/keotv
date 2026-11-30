@@ -412,6 +412,13 @@ public class PlayerActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         isPlayerActivityActive = true;
+        try {
+            // Durée d'affichage des informations (réglable dans Paramètres > Lecteur vidéo) ; 0 = toujours affichées
+            String osdPref = getSharedPreferences("keotv_player_prefs", Context.MODE_PRIVATE).getString("osd_timeout_sec", "5000");
+            pendingOsdTimeoutMs = Math.max(0, Integer.parseInt(osdPref.trim()));
+        } catch (Exception e) {
+            pendingOsdTimeoutMs = 5000;
+        }
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         hideSystemUi();
         isLive = pendingIsLive;
