@@ -5524,6 +5524,19 @@ public class MainActivity extends AppCompatActivity {
                         showPlayerSettingsDialog(idxPlayerSettings);
                     }));
 
+            // Chaînes masquées
+            final int idxHidden = listContainer.getChildCount();
+            int hiddenCount = 0;
+            try { hiddenCount = db.getHiddenChannelCount(); } catch (Throwable ignored) {}
+            listContainer.addView(createSettingsCard("🙈", "Chaînes masquées",
+                    hiddenCount == 0
+                            ? "Aucune chaîne masquée — appui long sur OK (ou touche Menu) sur une chaîne pour la masquer"
+                            : hiddenCount + " chaîne(s) masquée(s) — sélectionnez pour les réafficher", v -> {
+                        openingSubDialog[0] = true;
+                        dialog.dismiss();
+                        showHiddenChannelsDialog(idxHidden);
+                    }));
+
             // 8. Purge Cache
             listContainer.addView(createSettingsCard("🧹", "Vider le Cache & Resynchroniser",
                     "Purger le cache local des chaînes et retélécharger la playlist", v -> {
@@ -6641,6 +6654,73 @@ public class MainActivity extends AppCompatActivity {
         dialog.show();
     }
 
+    // Appui long sur OK (ou touche Menu) sur une chaîne : proposer de la masquer
+    private void showChannelOptionsDialog(final KeoDatabase.ChannelItem item) {
+        if (item == null || item.id == null || isFinishing() || isDestroyed()) return;
+        new AlertDialog.Builder(this)
+                .setTitle(item.name != null ? item.name : "Chaîne")
+                .setMessage("Masquer cette chaîne ? Elle n'apparaîtra plus dans les listes.\n\nPour la réafficher : Paramètres > Chaînes masquées.")
+                .setPositiveButton("🙈 Masquer", (d, w) -> {
+                    final String hideId = item.id;
+                    final String hideGroup = item.groupId;
+                    final String hideName = item.name;
+                    new Thread(() -> {
+                        try {
+                            db.hideChannel(hideId, hideGroup);
+                        } catch (Throwable t) {
+                            Log.e(TAG, "hideChannel failed", t);
+                        }
+                        runOnUiThread(() -> {
+                            if (isFinishing() || isDestroyed()) return;
+                            pendingPostLoadFocusZone = "channels";
+                            Toast.makeText(MainActivity.this, "Chaîne masquée : " + (hideName != null ? hideName : ""), Toast.LENGTH_SHORT).show();
+                            loadLocalData();
+                        });
+                    }).start();
+                })
+                .setNegativeButton("Annuler", null)
+                .show();
+    }
+
+    // Paramètres > Chaînes masquées : liste des chaînes masquées, sélection = réafficher
+    private void showHiddenChannelsDialog(final int returnToSettingsIndex) {
+        final List<String[]> hidden = db.getHiddenChannels();
+        if (hidden.isEmpty()) {
+            Toast.makeText(this, "Aucune chaîne masquée", Toast.LENGTH_SHORT).show();
+            showSettingsDialog(returnToSettingsIndex);
+            return;
+        }
+        final String[] labels = new String[hidden.size()];
+        for (int i = 0; i < hidden.size(); i++) {
+            String[] h = hidden.get(i);
+            String name = (h[1] != null && !h[1].isEmpty()) ? h[1] : "(chaîne absente de la playlist)";
+            labels[i] = "👁 " + name + ((h[2] != null && !h[2].isEmpty()) ? "  —  " + h[2] : "");
+        }
+        final boolean[] keepOpen = new boolean[]{false};
+        AlertDialog hDialog = new AlertDialog.Builder(this)
+                .setTitle("🙈 Chaînes masquées (" + hidden.size() + ") — sélectionnez pour réafficher")
+                .setItems(labels, (d, which) -> {
+                    keepOpen[0] = true;
+                    db.unhideChannel(hidden.get(which)[0]);
+                    loadLocalData();
+                    Toast.makeText(this, "Chaîne réaffichée", Toast.LENGTH_SHORT).show();
+                    showHiddenChannelsDialog(returnToSettingsIndex);
+                })
+                .setNeutralButton("Tout réafficher", (d, w) -> {
+                    keepOpen[0] = true;
+                    db.unhideAllChannels();
+                    loadLocalData();
+                    Toast.makeText(this, "Toutes les chaînes sont réaffichées", Toast.LENGTH_SHORT).show();
+                    showSettingsDialog(returnToSettingsIndex);
+                })
+                .setNegativeButton("Retour", null)
+                .create();
+        hDialog.setOnDismissListener(d -> {
+            if (!keepOpen[0]) showSettingsDialog(returnToSettingsIndex);
+        });
+        hDialog.show();
+    }
+
     private static String osdTimeoutLabel(String ms) {
         if ("0".equals(ms)) return "Toujours affichées";
         try {
@@ -7404,9 +7484,21 @@ public class MainActivity extends AppCompatActivity {
                         }
                     });
 
+                    holder.itemView.setOnLongClickListener(v -> {
+                        showChannelOptionsDialog(item);
+                        return true;
+                    });
+
                     holder.itemView.setOnKeyListener((v, keyCode, event) -> {
                         int curPos = holder.getBindingAdapterPosition();
                         if (curPos == RecyclerView.NO_POSITION) curPos = pos;
+
+                        if (keyCode == KeyEvent.KEYCODE_MENU) {
+                            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                                showChannelOptionsDialog(item);
+                            }
+                            return true;
+                        }
 
                         if (event.getAction() == KeyEvent.ACTION_DOWN) {
                             if (!holder.isTimelineMode) {
