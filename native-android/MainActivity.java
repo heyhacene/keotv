@@ -50,6 +50,7 @@ import com.google.gson.JsonParser;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileWriter;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.PrintWriter;
 import java.net.HttpURLConnection;
@@ -4798,6 +4799,7 @@ public class MainActivity extends AppCompatActivity {
                         tvStatusBadge.setText("⚠️ Partiel (" + liveCount + " chaînes, " + vodCount + " films, " + seriesCount + " séries)");
                         tvStatusBadge.setBackgroundColor(0xFF78350F);
                     }
+                    if (db != null) db.applyPendingCloudState();
                     loadLocalData();
                     if (db != null) db.warmUpSearchIndexAsync();
                     if (warning == null) {
@@ -4837,7 +4839,185 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    // --- SECURE CLOUD SYNC DIALOG (PASSWORD MANDATORY) ---
+    // --- SECURE CLOUD SYNC (SUPABASE AUTH + RLS auth.uid() = id) ---
+    private static final String SUPABASE_URL = "https://qvfmfstwrkcerzlbemzb.supabase.co";
+    private static final String SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InF2Zm1mc3R3cmtjZXJ6bGJlbXpiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTIwNjE1NDksImV4cCI6MjEwNzYzNzU0OX0.-VCES2YX_FDjWct12sTgTaDtfqnqUfXfPcMS39UmRBs";
+    private long lastSilentSyncMs = 0L;
+
+    private String readStreamSafe(InputStream is) {
+        if (is == null) return "";
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = reader.readLine()) != null) sb.append(line);
+            return sb.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private String extractSupabaseError(String rawBody, int httpCode) {
+        if (rawBody != null && !rawBody.isEmpty()) {
+            try {
+                JsonObject errObj = JsonParser.parseString(rawBody).getAsJsonObject();
+                if (errObj.has("error_description") && !errObj.get("error_description").isJsonNull()) {
+                    return errObj.get("error_description").getAsString();
+                }
+                if (errObj.has("msg") && !errObj.get("msg").isJsonNull()) {
+                    return errObj.get("msg").getAsString();
+                }
+                if (errObj.has("message") && !errObj.get("message").isJsonNull()) {
+                    return errObj.get("message").getAsString();
+                }
+            } catch (Exception ignored) {}
+            if (rawBody.length() <= 140) return rawBody;
+            return rawBody.substring(0, 140) + "...";
+        }
+        return "Erreur HTTP " + httpCode;
+    }
+
+    // Returns { accessToken, userId, errorOrSignal }
+    private String[] authenticateSupabase(String email, String password, boolean isSignUp) {
+        try {
+            String cleanEmail = email != null ? email.trim().toLowerCase() : "";
+            String cleanPass = password != null ? password.trim() : "";
+            if (cleanEmail.isEmpty() || !cleanEmail.contains("@")) {
+                return new String[]{null, null, "Veuillez saisir une adresse email valide."};
+            }
+            if (cleanPass.length() < 6) {
+                return new String[]{null, null, "Le mot de passe doit comporter au moins 6 caractères."};
+            }
+
+            String endpoint = isSignUp
+                    ? SUPABASE_URL + "/auth/v1/signup"
+                    : SUPABASE_URL + "/auth/v1/token?grant_type=password";
+
+            JsonObject body = new JsonObject();
+            body.addProperty("email", cleanEmail);
+            body.addProperty("password", cleanPass);
+
+            HttpURLConnection conn = (HttpURLConnection) new URL(endpoint).openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(15000);
+            conn.setRequestProperty("apikey", SUPABASE_ANON_KEY);
+            conn.setRequestProperty("Content-Type", "application/json");
+            conn.setRequestProperty("Accept", "application/json");
+            conn.setDoOutput(true);
+            conn.getOutputStream().write(body.toString().getBytes(StandardCharsets.UTF_8));
+
+            int code = conn.getResponseCode();
+            String respStr = readStreamSafe(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream());
+            if (code < 200 || code >= 300) {
+                return new String[]{null, null, extractSupabaseError(respStr, code)};
+            }
+
+            JsonObject obj = JsonParser.parseString(respStr).getAsJsonObject();
+            String accessToken = obj.has("access_token") && !obj.get("access_token").isJsonNull()
+                    ? obj.get("access_token").getAsString() : "";
+            String refreshToken = obj.has("refresh_token") && !obj.get("refresh_token").isJsonNull()
+                    ? obj.get("refresh_token").getAsString() : "";
+            long expiresIn = obj.has("expires_in") && !obj.get("expires_in").isJsonNull()
+                    ? obj.get("expires_in").getAsLong() : 3600L;
+            String userId = "";
+            if (obj.has("user") && obj.get("user").isJsonObject()) {
+                JsonObject uObj = obj.getAsJsonObject("user");
+                if (uObj.has("id") && !uObj.get("id").isJsonNull()) {
+                    userId = uObj.get("id").getAsString();
+                }
+            }
+
+            if (isSignUp && accessToken.isEmpty()) {
+                return new String[]{null, null, "CONFIRM_EMAIL"};
+            }
+            if (accessToken.isEmpty() || userId.isEmpty()) {
+                return new String[]{null, null, "Session Supabase invalide."};
+            }
+
+            SharedPreferences prefs = getSharedPreferences("keotv_prefs", MODE_PRIVATE);
+            prefs.edit()
+                    .putString("cloud_username", cleanEmail)
+                    .putString("cloud_user_id", userId)
+                    .putString("cloud_access_token", accessToken)
+                    .putString("cloud_refresh_token", refreshToken)
+                    .putLong("cloud_token_expires_at", System.currentTimeMillis() + (expiresIn * 1000L))
+                    .remove("cloud_password")
+                    .apply();
+
+            return new String[]{accessToken, userId, null};
+        } catch (Exception e) {
+            return new String[]{null, null, e.getMessage() != null ? e.getMessage() : "Erreur réseau"};
+        }
+    }
+
+    // Returns { accessToken, userId } or null if not logged in / refresh failed
+    private String[] ensureValidSupabaseSession(boolean forceRefresh) {
+        SharedPreferences prefs = getSharedPreferences("keotv_prefs", MODE_PRIVATE);
+        String accessToken = prefs.getString("cloud_access_token", "");
+        String refreshToken = prefs.getString("cloud_refresh_token", "");
+        String userId = prefs.getString("cloud_user_id", "");
+        long expiresAt = prefs.getLong("cloud_token_expires_at", 0L);
+
+        if (!forceRefresh && !accessToken.isEmpty() && !userId.isEmpty()
+                && System.currentTimeMillis() < (expiresAt - 60000L)) {
+            return new String[]{accessToken, userId};
+        }
+
+        if (refreshToken.isEmpty()) {
+            return null;
+        }
+
+        try {
+            JsonObject body = new JsonObject();
+            body.addProperty("refresh_token", refreshToken);
+
+            HttpURLConnection conn = (HttpURLConnection) new URL(SUPABASE_URL + "/auth/v1/token?grant_type=refresh_token").openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(15000);
+            conn.setRequestProperty("apikey", SUPABASE_ANON_KEY);
+            conn.setRequestProperty("Content-Type", "application/json");
+            conn.setRequestProperty("Accept", "application/json");
+            conn.setDoOutput(true);
+            conn.getOutputStream().write(body.toString().getBytes(StandardCharsets.UTF_8));
+
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) {
+                return null;
+            }
+            String respStr = readStreamSafe(conn.getInputStream());
+            JsonObject obj = JsonParser.parseString(respStr).getAsJsonObject();
+            String newAccess = obj.has("access_token") && !obj.get("access_token").isJsonNull()
+                    ? obj.get("access_token").getAsString() : "";
+            String newRefresh = obj.has("refresh_token") && !obj.get("refresh_token").isJsonNull()
+                    ? obj.get("refresh_token").getAsString() : refreshToken;
+            long expiresIn = obj.has("expires_in") && !obj.get("expires_in").isJsonNull()
+                    ? obj.get("expires_in").getAsLong() : 3600L;
+            String newUid = userId;
+            if (obj.has("user") && obj.get("user").isJsonObject()) {
+                JsonObject uObj = obj.getAsJsonObject("user");
+                if (uObj.has("id") && !uObj.get("id").isJsonNull()) {
+                    newUid = uObj.get("id").getAsString();
+                }
+            }
+
+            if (newAccess.isEmpty() || newUid.isEmpty()) return null;
+
+            prefs.edit()
+                    .putString("cloud_user_id", newUid)
+                    .putString("cloud_access_token", newAccess)
+                    .putString("cloud_refresh_token", newRefresh)
+                    .putLong("cloud_token_expires_at", System.currentTimeMillis() + (expiresIn * 1000L))
+                    .remove("cloud_password")
+                    .apply();
+
+            return new String[]{newAccess, newUid};
+        } catch (Exception e) {
+            Log.w(TAG, "Supabase token refresh failed: " + e.getMessage());
+            return null;
+        }
+    }
+
     private void showCloudSyncDialog() {
         showCloudSyncDialog(-1);
     }
@@ -4848,67 +5028,113 @@ public class MainActivity extends AppCompatActivity {
         try {
             final FocusSnapshot snap = returnToSettingsIndex < 0 ? captureCurrentFocusSnapshot() : null;
             final SharedPreferences prefs = getSharedPreferences("keotv_prefs", MODE_PRIVATE);
-            String lastUser = prefs.getString("cloud_username", "heyhacene@gmail.com");
+            final String lastUser = prefs.getString("cloud_username", "");
+            final boolean hasSession = !prefs.getString("cloud_user_id", "").isEmpty()
+                    && (!prefs.getString("cloud_access_token", "").isEmpty()
+                        || !prefs.getString("cloud_refresh_token", "").isEmpty());
 
             LinearLayout layout = new LinearLayout(this);
             layout.setOrientation(LinearLayout.VERTICAL);
             layout.setPadding(36, 24, 36, 24);
 
             TextView tvInfo = new TextView(this);
-            tvInfo.setText("Synchronisez instantanément vos abonnements, favoris et timecodes VOD avec le Cloud Supabase (https://keotv.vercel.app/sync).\n\nSaisissez votre email et mot de passe de compte :");
+            String infoText = hasSession
+                    ? "Session Cloud active pour : " + lastUser + "\n\nVous pouvez restaurer ou sauvegarder directement, ou saisir vos identifiants pour changer de compte."
+                    : "Synchronisez vos abonnements Xtream, favoris, bouquets/chaînes masqués, positions VOD et réglages avec votre compte personnel Supabase Auth.";
+            tvInfo.setText(infoText);
             tvInfo.setTextColor(0xFFCBD5E1);
             tvInfo.setTextSize(12);
             tvInfo.setPadding(0, 0, 0, 16);
             layout.addView(tvInfo);
 
             final EditText etUser = new EditText(this);
-            etUser.setHint("Adresse email (ex: heyhacene@gmail.com)");
+            etUser.setHint("Adresse email");
+            etUser.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
             etUser.setText(lastUser);
             etUser.setTextColor(0xFFFFFFFF);
+            etUser.setHintTextColor(0xFF94A3B8);
             etUser.setTextSize(13);
             layout.addView(etUser);
 
             final EditText etPass = new EditText(this);
-            etPass.setHint("Mot de passe du compte");
+            etPass.setHint(hasSession ? "Mot de passe (laisser vide si déjà connecté)" : "Mot de passe (min. 6 caractères)");
             etPass.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
             etPass.setTextColor(0xFFFFFFFF);
+            etPass.setHintTextColor(0xFF94A3B8);
             etPass.setTextSize(13);
             layout.addView(etPass);
 
-            AlertDialog dialog = new AlertDialog.Builder(this)
-                    .setTitle("☁️ Synchronisation Cloud (Favoris, VOD, Playlists)")
+            final Button btnSignUp = new Button(this);
+            btnSignUp.setText("➕ Créer un compte Cloud");
+            btnSignUp.setTextColor(0xFFFFFFFF);
+            btnSignUp.setBackgroundColor(0xFF1E293B);
+            LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            btnLp.topMargin = dpToPx(12);
+            btnSignUp.setLayoutParams(btnLp);
+            layout.addView(btnSignUp);
+
+            final AlertDialog dialog = new AlertDialog.Builder(this)
+                    .setTitle("☁️ Synchronisation Cloud Sécurisée")
                     .setView(layout)
-                    .setPositiveButton("☁️ Connexion & Synchroniser", (d, which) -> {
+                    .setPositiveButton("☁️ Connexion & Restaurer", (d, which) -> {
                         String ident = etUser.getText().toString().trim();
                         String pass = etPass.getText().toString().trim();
 
-                        if (ident.isEmpty()) {
-                            Toast.makeText(MainActivity.this, "Veuillez entrer votre adresse email", Toast.LENGTH_SHORT).show();
-                            return;
+                        if (!pass.isEmpty()) {
+                            if (ident.isEmpty() || !ident.contains("@")) {
+                                Toast.makeText(MainActivity.this, "Veuillez entrer une adresse email valide", Toast.LENGTH_SHORT).show();
+                                return;
+                            }
+                            pullAccountsFromCloud(ident, pass);
+                        } else if (hasSession) {
+                            pullAccountsFromCloud(lastUser, "");
+                        } else {
+                            Toast.makeText(MainActivity.this, "Veuillez saisir votre email et votre mot de passe", Toast.LENGTH_SHORT).show();
                         }
-                        if (pass.isEmpty()) {
-                            Toast.makeText(MainActivity.this, "Mot de passe obligatoire pour sécuriser vos playlists", Toast.LENGTH_SHORT).show();
-                            return;
-                        }
-
-                        prefs.edit()
-                                .putString("cloud_username", ident)
-                                .putString("cloud_password", pass)
-                                .apply();
-                        pullAccountsFromCloud(ident, pass);
                     })
                     .setNeutralButton("⬆️ Sauvegarder vers Cloud", (d, which) -> {
-                        String ident = etUser.getText().toString().trim();
-                        String pass = etPass.getText().toString().trim();
-                        if (!ident.isEmpty()) {
-                            SharedPreferences.Editor ed = prefs.edit().putString("cloud_username", ident);
-                            if (!pass.isEmpty()) ed.putString("cloud_password", pass);
-                            ed.apply();
+                        final String ident = etUser.getText().toString().trim();
+                        final String pass = etPass.getText().toString().trim();
+                        if (!pass.isEmpty()) {
+                            if (ident.isEmpty() || !ident.contains("@")) {
+                                Toast.makeText(MainActivity.this, "Veuillez entrer une adresse email valide", Toast.LENGTH_SHORT).show();
+                                return;
+                            }
+                            Toast.makeText(MainActivity.this, "Connexion et sauvegarde Cloud...", Toast.LENGTH_SHORT).show();
+                            new Thread(() -> {
+                                String[] authRes = authenticateSupabase(ident, pass, false);
+                                if (authRes[0] == null) {
+                                    runOnUiThread(() -> Toast.makeText(MainActivity.this, "❌ Connexion échouée : " + authRes[2], Toast.LENGTH_LONG).show());
+                                    return;
+                                }
+                                pushAccountsToCloud(true);
+                            }).start();
+                        } else if (hasSession) {
+                            Toast.makeText(MainActivity.this, "Envoi de la sauvegarde Cloud...", Toast.LENGTH_SHORT).show();
+                            pushAccountsToCloud(true);
+                        } else {
+                            Toast.makeText(MainActivity.this, "Connectez-vous ou créez un compte Cloud d'abord.", Toast.LENGTH_SHORT).show();
                         }
-                        pushAccountsToCloud(true);
                     })
                     .setNegativeButton("Annuler", null)
                     .create();
+
+            btnSignUp.setOnClickListener(v -> {
+                String ident = etUser.getText().toString().trim();
+                String pass = etPass.getText().toString().trim();
+                if (ident.isEmpty() || !ident.contains("@")) {
+                    Toast.makeText(MainActivity.this, "Veuillez entrer une adresse email valide", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                if (pass.length() < 6) {
+                    Toast.makeText(MainActivity.this, "Le mot de passe doit comporter au moins 6 caractères", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                dialog.dismiss();
+                signUpAndSyncCloud(ident, pass);
+            });
+
             dialog.setOnDismissListener(d -> {
                 if (returnToSettingsIndex >= 0) {
                     showSettingsDialog(returnToSettingsIndex);
@@ -4922,128 +5148,231 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    private void signUpAndSyncCloud(final String email, final String password) {
+        if (tvStatusBadge != null) tvStatusBadge.setText("⏳ Création compte...");
+        Toast.makeText(this, "Création du compte Cloud pour '" + email + "'...", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            String[] authRes = authenticateSupabase(email, password, true);
+            if ("CONFIRM_EMAIL".equals(authRes[2])) {
+                runOnUiThread(() -> {
+                    if (tvStatusBadge != null) tvStatusBadge.setText("📧 Confirmer email");
+                    Toast.makeText(MainActivity.this, "Compte créé ! Vérifiez votre boîte mail pour confirmer puis reconnectez-vous.", Toast.LENGTH_LONG).show();
+                });
+                return;
+            }
+            if (authRes[0] == null) {
+                final String errMsg = authRes[2];
+                runOnUiThread(() -> {
+                    if (tvStatusBadge != null) tvStatusBadge.setText("❌ Erreur");
+                    Toast.makeText(MainActivity.this, "❌ Création impossible : " + errMsg, Toast.LENGTH_LONG).show();
+                });
+                return;
+            }
+            runOnUiThread(() -> {
+                if (tvHeaderSyncInfo != null) {
+                    tvHeaderSyncInfo.setText("☁️ " + email.trim().toLowerCase());
+                }
+                Toast.makeText(MainActivity.this, "✅ Compte Cloud créé ! Sauvegarde en cours...", Toast.LENGTH_SHORT).show();
+            });
+            pushAccountsToCloud(true);
+        }).start();
+    }
+
+    private List<String> parseIdListFromJson(JsonObject userObj, String field) {
+        List<String> out = new ArrayList<>();
+        if (userObj == null || !userObj.has(field) || userObj.get(field).isJsonNull()) return out;
+        try {
+            JsonElement el = userObj.get(field);
+            if (el.isJsonArray()) {
+                JsonArray arr = el.getAsJsonArray();
+                for (int i = 0; i < arr.size(); i++) {
+                    if (!arr.get(i).isJsonNull()) {
+                        String val = arr.get(i).getAsString();
+                        if (val != null && !val.isEmpty()) out.add(val);
+                    }
+                }
+            } else if (el.isJsonObject()) {
+                for (String key : el.getAsJsonObject().keySet()) {
+                    if (key != null && !key.isEmpty()) out.add(key);
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Error parsing list field " + field + ": " + e.getMessage());
+        }
+        return out;
+    }
+
+    private void applyCloudSettingsJson(JsonObject setObj) {
+        if (setObj == null) return;
+        try {
+            SharedPreferences.Editor pe = getSharedPreferences("keotv_player_prefs", MODE_PRIVATE).edit();
+            if (setObj.has("hw_accel") && !setObj.get("hw_accel").isJsonNull()) pe.putBoolean("hw_accel", setObj.get("hw_accel").getAsBoolean());
+            if (setObj.has("buffer_sec") && !setObj.get("buffer_sec").isJsonNull()) pe.putString("buffer_sec", setObj.get("buffer_sec").getAsString());
+            if (setObj.has("osd_timeout_sec") && !setObj.get("osd_timeout_sec").isJsonNull()) pe.putString("osd_timeout_sec", setObj.get("osd_timeout_sec").getAsString());
+            if (setObj.has("epg_position") && !setObj.get("epg_position").isJsonNull()) pe.putString("epg_position", setObj.get("epg_position").getAsString());
+            pe.apply();
+
+            SharedPreferences.Editor ke = getSharedPreferences("keotv_prefs", MODE_PRIVATE).edit();
+            if (setObj.has("font_scale") && !setObj.get("font_scale").isJsonNull()) {
+                float fs = setObj.get("font_scale").getAsFloat();
+                if (fs >= 0.75f && fs <= 1.5f) {
+                    ke.putFloat("pref_font_scale", fs);
+                }
+            }
+            if (setObj.has("show_favorites_category") && !setObj.get("show_favorites_category").isJsonNull()) {
+                ke.putBoolean("pref_show_favorites_category", setObj.get("show_favorites_category").getAsBoolean());
+            }
+            if (setObj.has("show_for_you") && !setObj.get("show_for_you").isJsonNull()) {
+                ke.putBoolean("pref_show_for_you", setObj.get("show_for_you").getAsBoolean());
+            }
+            ke.apply();
+        } catch (Exception ignored) {}
+    }
+
+    private JsonObject gatherLocalSettingsJson() {
+        SharedPreferences prefs = getSharedPreferences("keotv_prefs", MODE_PRIVATE);
+        SharedPreferences playerPrefs = getSharedPreferences("keotv_player_prefs", MODE_PRIVATE);
+        JsonObject settingsObj = new JsonObject();
+        settingsObj.addProperty("hw_accel", playerPrefs.getBoolean("hw_accel", true));
+        settingsObj.addProperty("buffer_sec", playerPrefs.getString("buffer_sec", "15"));
+        settingsObj.addProperty("osd_timeout_sec", playerPrefs.getString("osd_timeout_sec", "5000"));
+        settingsObj.addProperty("epg_position", playerPrefs.getString("epg_position", "bottom"));
+        settingsObj.addProperty("font_scale", prefs.getFloat("pref_font_scale", 1.0f));
+        settingsObj.addProperty("show_favorites_category", prefs.getBoolean("pref_show_favorites_category", true));
+        settingsObj.addProperty("show_for_you", prefs.getBoolean("pref_show_for_you", true));
+        return settingsObj;
+    }
+
+    private JsonArray fetchKeoUserProfile(String[] session) throws Exception {
+        String accessToken = session[0];
+        String userId = session[1];
+        String urlStr = SUPABASE_URL + "/rest/v1/keotv_users?id=eq." + URLEncoder.encode(userId, "UTF-8") + "&select=*";
+
+        for (int attempt = 0; attempt < 2; attempt++) {
+            HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(15000);
+            conn.setRequestProperty("apikey", SUPABASE_ANON_KEY);
+            conn.setRequestProperty("Authorization", "Bearer " + accessToken);
+            conn.setRequestProperty("Accept", "application/json");
+
+            int code = conn.getResponseCode();
+            if (code == 401 && attempt == 0) {
+                String[] refreshed = ensureValidSupabaseSession(true);
+                if (refreshed != null) {
+                    accessToken = refreshed[0];
+                    session[0] = refreshed[0];
+                    session[1] = refreshed[1];
+                    continue;
+                }
+            }
+            if (code != 200) {
+                String errBody = readStreamSafe(conn.getErrorStream());
+                throw new Exception(extractSupabaseError(errBody, code));
+            }
+            String respStr = readStreamSafe(conn.getInputStream());
+            return JsonParser.parseString(respStr).getAsJsonArray();
+        }
+        throw new Exception("Session expirée (HTTP 401)");
+    }
+
     private void pullAccountsFromCloud(final String ident, final String password) {
-        tvStatusBadge.setText("⏳ Vérification...");
-        Toast.makeText(this, "Connexion sécurisée pour '" + ident + "'...", Toast.LENGTH_SHORT).show();
+        if (tvStatusBadge != null) tvStatusBadge.setText("⏳ Connexion...");
+        Toast.makeText(this, "Connexion sécurisée pour '" + (ident != null ? ident : "") + "'...", Toast.LENGTH_SHORT).show();
 
         new Thread(() -> {
             try {
-                String cleanIdent = ident.trim().toLowerCase();
-                String enc = URLEncoder.encode(cleanIdent, "UTF-8");
-                String urlStr = "https://qvfmfstwrkcerzlbemzb.supabase.co/rest/v1/keotv_users?or=(username.eq."
-                        + enc + ",id.eq.usr_" + enc + ",id.eq." + enc + ")&select=*";
-
-                URL url = new URL(urlStr);
-                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-                conn.setRequestMethod("GET");
-                conn.setConnectTimeout(10000);
-                conn.setReadTimeout(15000);
-                conn.setRequestProperty("apikey", "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InF2Zm1mc3R3cmtjZXJ6bGJlbXpiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTIwNjE1NDksImV4cCI6MjEwNzYzNzU0OX0.-VCES2YX_FDjWct12sTgTaDtfqnqUfXfPcMS39UmRBs");
-                conn.setRequestProperty("Authorization", "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InF2Zm1mc3R3cmtjZXJ6bGJlbXpiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTIwNjE1NDksImV4cCI6MjEwNzYzNzU0OX0.-VCES2YX_FDjWct12sTgTaDtfqnqUfXfPcMS39UmRBs");
-                conn.setRequestProperty("Accept", "application/json");
-
-                int code = conn.getResponseCode();
-                if (code != 200) {
-                    runOnUiThread(() -> {
-                        tvStatusBadge.setText("❌ Erreur");
-                        Toast.makeText(MainActivity.this, "Erreur serveur HTTP " + code, Toast.LENGTH_LONG).show();
-                    });
-                    return;
+                String[] session;
+                if (password != null && !password.trim().isEmpty()) {
+                    String[] authRes = authenticateSupabase(ident, password, false);
+                    if (authRes[0] == null) {
+                        final String errMsg = authRes[2];
+                        runOnUiThread(() -> {
+                            if (tvStatusBadge != null) tvStatusBadge.setText("❌ Refusé");
+                            Toast.makeText(MainActivity.this, "❌ Connexion échouée : " + errMsg, Toast.LENGTH_LONG).show();
+                        });
+                        return;
+                    }
+                    session = new String[]{authRes[0], authRes[1]};
+                } else {
+                    session = ensureValidSupabaseSession(false);
+                    if (session == null) {
+                        runOnUiThread(() -> {
+                            if (tvStatusBadge != null) tvStatusBadge.setText("🔒 Requis");
+                            Toast.makeText(MainActivity.this, "Session expirée, veuillez saisir votre mot de passe.", Toast.LENGTH_LONG).show();
+                        });
+                        return;
+                    }
                 }
 
-                BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
-                StringBuilder sb = new StringBuilder();
-                String line;
-                while ((line = reader.readLine()) != null) sb.append(line);
-                reader.close();
-
-                JsonArray arr = JsonParser.parseString(sb.toString()).getAsJsonArray();
+                String cleanIdent = getSharedPreferences("keotv_prefs", MODE_PRIVATE).getString("cloud_username", ident != null ? ident.trim().toLowerCase() : "");
+                JsonArray arr = fetchKeoUserProfile(session);
                 if (arr.size() == 0) {
+                    final KeoDatabase.PlaylistItem localPl = db != null ? db.getActivePlaylist() : null;
                     runOnUiThread(() -> {
-                        tvStatusBadge.setText("❌ Non trouvé");
-                        Toast.makeText(MainActivity.this, "Aucun compte trouvé pour '" + ident + "'.", Toast.LENGTH_LONG).show();
+                        if (tvHeaderSyncInfo != null && !cleanIdent.isEmpty()) {
+                            tvHeaderSyncInfo.setText("☁️ " + cleanIdent);
+                        }
+                        if (tvStatusBadge != null) tvStatusBadge.setText("⚠️ Vide");
+                        if (localPl != null && localPl.serverUrl != null && !localPl.serverUrl.isEmpty()) {
+                            Toast.makeText(MainActivity.this, "Compte vide dans le Cloud : envoi de votre sauvegarde locale...", Toast.LENGTH_LONG).show();
+                            pushAccountsToCloud(true);
+                        } else {
+                            Toast.makeText(MainActivity.this, "Compte connecté, mais aucune sauvegarde n'existe encore dans le Cloud.", Toast.LENGTH_LONG).show();
+                        }
                     });
                     return;
                 }
 
                 JsonObject userObj = arr.get(0).getAsJsonObject();
+
+                // 1. Restore Playlist if present
+                boolean hasRestoredPlaylist = false;
                 JsonArray playlists = userObj.has("playlists") && userObj.get("playlists").isJsonArray()
                         ? userObj.getAsJsonArray("playlists") : null;
-
-                if (playlists == null || playlists.size() == 0) {
-                    runOnUiThread(() -> {
-                        tvStatusBadge.setText("⚠️ Vide");
-                        Toast.makeText(MainActivity.this, "Ce compte ne contient aucune playlist enregistrée sur le site.", Toast.LENGTH_LONG).show();
-                    });
-                    return;
-                }
-
-                JsonObject targetPl = null;
-                for (int i = 0; i < playlists.size(); i++) {
-                    JsonObject p = playlists.get(i).getAsJsonObject();
-                    if (p.has("server_url") && !p.get("server_url").getAsString().isEmpty()) {
-                        targetPl = p;
-                        break;
-                    }
-                }
-
-                if (targetPl == null) targetPl = playlists.get(0).getAsJsonObject();
-
-                // PASSWORD AUTHENTICATION VERIFICATION
-                String storedHash = userObj.has("password_hash") && !userObj.get("password_hash").isJsonNull()
-                        ? userObj.get("password_hash").getAsString() : "";
-                String enteredHash = XtreamClient.hashPassword(password);
-                boolean isAuthorized = false;
-
-                if (!storedHash.isEmpty() && enteredHash.equalsIgnoreCase(storedHash)) {
-                    isAuthorized = true;
-                } else if (targetPl.has("password") && password.equals(targetPl.get("password").getAsString())) {
-                    isAuthorized = true;
-                } else if (targetPl.has("username") && password.equals(targetPl.get("username").getAsString())) {
-                    isAuthorized = true;
-                }
-
-                if (!isAuthorized) {
-                    runOnUiThread(() -> {
-                        tvStatusBadge.setText("❌ Refusé");
-                        Toast.makeText(MainActivity.this, "Mot de passe cloud incorrect ! Accès refusé.", Toast.LENGTH_LONG).show();
-                    });
-                    return;
-                }
-
-                final KeoDatabase.PlaylistItem pl = new KeoDatabase.PlaylistItem();
-                pl.id = targetPl.has("id") ? targetPl.get("id").getAsString() : "active_xtream";
-                pl.name = targetPl.has("name") ? targetPl.get("name").getAsString() : "Abonnement Xtream";
-                pl.type = targetPl.has("type") ? targetPl.get("type").getAsString() : "xtream";
-                pl.serverUrl = targetPl.has("server_url") ? targetPl.get("server_url").getAsString() : "";
-                pl.username = targetPl.has("username") ? targetPl.get("username").getAsString() : "";
-                pl.password = targetPl.has("password") ? targetPl.get("password").getAsString() : "";
-
-                db.savePlaylist(pl);
-
-                // 1. Restore Favorites from Cloud
-                int restoredFavCount = 0;
-                if (userObj.has("favorites") && !userObj.get("favorites").isJsonNull()) {
-                    try {
-                        JsonElement favEl = userObj.get("favorites");
-                        List<String> favList = new ArrayList<>();
-                        if (favEl.isJsonArray()) {
-                            JsonArray fArr = favEl.getAsJsonArray();
-                            for (int i = 0; i < fArr.size(); i++) {
-                                favList.add(fArr.get(i).getAsString());
-                            }
-                        } else if (favEl.isJsonObject()) {
-                            for (String key : favEl.getAsJsonObject().keySet()) {
-                                favList.add(key);
-                            }
+                if (playlists != null && playlists.size() > 0) {
+                    JsonObject targetPl = null;
+                    for (int i = 0; i < playlists.size(); i++) {
+                        JsonObject p = playlists.get(i).getAsJsonObject();
+                        if (p.has("server_url") && !p.get("server_url").isJsonNull() && !p.get("server_url").getAsString().isEmpty()) {
+                            targetPl = p;
+                            break;
                         }
-                        restoredFavCount = db.restoreFavorites(favList);
-                    } catch (Exception favEx) {
-                        Log.w(TAG, "Error restoring favorites: " + favEx.getMessage());
+                    }
+                    if (targetPl == null) targetPl = playlists.get(0).getAsJsonObject();
+
+                    final KeoDatabase.PlaylistItem pl = new KeoDatabase.PlaylistItem();
+                    pl.id = targetPl.has("id") && !targetPl.get("id").isJsonNull() ? targetPl.get("id").getAsString() : "active_xtream";
+                    pl.name = targetPl.has("name") && !targetPl.get("name").isJsonNull() ? targetPl.get("name").getAsString() : "Abonnement Xtream";
+                    pl.type = targetPl.has("type") && !targetPl.get("type").isJsonNull() ? targetPl.get("type").getAsString() : "xtream";
+                    pl.serverUrl = targetPl.has("server_url") && !targetPl.get("server_url").isJsonNull() ? targetPl.get("server_url").getAsString() : "";
+                    pl.username = targetPl.has("username") && !targetPl.get("username").isJsonNull() ? targetPl.get("username").getAsString() : "";
+                    pl.password = targetPl.has("password") && !targetPl.get("password").isJsonNull() ? targetPl.get("password").getAsString() : "";
+
+                    if (!pl.serverUrl.isEmpty()) {
+                        db.savePlaylist(pl);
+                        hasRestoredPlaylist = true;
                     }
                 }
 
-                // 2. Restore Watched Positions from Cloud
+                // 2. Restore Favorites (persisted in cloud_pending_favorites if channels not yet downloaded)
+                List<String> favList = parseIdListFromJson(userObj, "favorites");
+                if (!favList.isEmpty()) {
+                    db.restoreFavorites(favList);
+                }
+
+                // 3. Restore Hidden Bouquets & Hidden Channels
+                List<String> hiddenGroups = parseIdListFromJson(userObj, "hidden_groups");
+                if (!hiddenGroups.isEmpty()) {
+                    db.restoreHiddenCategories(hiddenGroups);
+                }
+                List<String> hiddenChannels = parseIdListFromJson(userObj, "hidden_channels");
+                if (!hiddenChannels.isEmpty()) {
+                    db.restoreHiddenChannels(hiddenChannels);
+                }
+
+                // 4. Restore Watched Positions from Cloud (supports JsonObject and JsonArray)
                 int restoredPosCount = 0;
                 if (userObj.has("watched_positions") && !userObj.get("watched_positions").isJsonNull()) {
                     try {
@@ -5079,41 +5408,35 @@ public class MainActivity extends AppCompatActivity {
                     }
                 }
 
-                // 3. Restore settings from Cloud
+                // 5. Restore settings from Cloud
                 if (userObj.has("settings") && userObj.get("settings").isJsonObject()) {
-                    try {
-                        JsonObject setObj = userObj.getAsJsonObject("settings");
-                        SharedPreferences.Editor pe = getSharedPreferences("keotv_player_prefs", MODE_PRIVATE).edit();
-                        if (setObj.has("hw_accel")) pe.putBoolean("hw_accel", setObj.get("hw_accel").getAsBoolean());
-                        if (setObj.has("buffer_sec")) pe.putString("buffer_sec", setObj.get("buffer_sec").getAsString());
-                        if (setObj.has("osd_timeout_sec")) pe.putString("osd_timeout_sec", setObj.get("osd_timeout_sec").getAsString());
-                        if (setObj.has("epg_position")) pe.putString("epg_position", setObj.get("epg_position").getAsString());
-                        pe.apply();
-                        if (setObj.has("font_scale")) {
-                            float fs = setObj.get("font_scale").getAsFloat();
-                            if (fs >= 0.75f && fs <= 1.5f) {
-                                getSharedPreferences("keotv_prefs", MODE_PRIVATE).edit().putFloat("pref_font_scale", fs).apply();
-                            }
-                        }
-                    } catch (Exception ignored) {}
+                    applyCloudSettingsJson(userObj.getAsJsonObject("settings"));
                 }
 
-                final int fRestoredFavs = restoredFavCount;
+                final int fFavTotal = favList.size();
                 final int fRestoredPos = restoredPosCount;
+                final boolean fSyncPlaylist = hasRestoredPlaylist;
 
                 runOnUiThread(() -> {
                     if (tvHeaderSyncInfo != null) {
                         tvHeaderSyncInfo.setText("☁️ " + cleanIdent + " (Synchronisé)");
                     }
-                    tvStatusBadge.setText("☁️ Connecté");
-                    Toast.makeText(MainActivity.this, "☁️ Cloud synchronisé (" + fRestoredFavs + " favoris & " + fRestoredPos + " positions restaurés)", Toast.LENGTH_LONG).show();
-                    triggerSync();
+                    if (tvStatusBadge != null) tvStatusBadge.setText("☁️ Connecté");
+                    Toast.makeText(MainActivity.this,
+                            "☁️ Cloud restauré (" + fFavTotal + " favoris & " + fRestoredPos + " positions)",
+                            Toast.LENGTH_LONG).show();
+                    if (fSyncPlaylist) {
+                        triggerSync();
+                    } else {
+                        if (db != null) db.applyPendingCloudState();
+                        loadLocalData();
+                    }
                 });
 
             } catch (Exception e) {
-                final String err = e.getMessage();
+                final String err = e.getMessage() != null ? e.getMessage() : "Erreur inconnue";
                 runOnUiThread(() -> {
-                    tvStatusBadge.setText("❌ Erreur");
+                    if (tvStatusBadge != null) tvStatusBadge.setText("❌ Erreur");
                     Toast.makeText(MainActivity.this, "Erreur de rapatriement : " + err, Toast.LENGTH_LONG).show();
                 });
             }
@@ -5122,136 +5445,205 @@ public class MainActivity extends AppCompatActivity {
 
     private void pushAccountsToCloud(final boolean showToast) {
         final SharedPreferences prefs = getSharedPreferences("keotv_prefs", MODE_PRIVATE);
-        final String ident = prefs.getString("cloud_username", "");
-        if (ident.isEmpty()) {
+        final String email = prefs.getString("cloud_username", "");
+        if (email.isEmpty()) {
             if (showToast) {
-                Toast.makeText(this, "Connectez-vous d'abord à votre compte Cloud pour sauvegarder.", Toast.LENGTH_SHORT).show();
+                runOnUiThread(() -> Toast.makeText(MainActivity.this, "Connectez-vous d'abord à votre compte Cloud pour sauvegarder.", Toast.LENGTH_SHORT).show());
             }
             return;
         }
 
         new Thread(() -> {
             try {
-                String cleanIdent = ident.trim().toLowerCase();
+                String[] session = ensureValidSupabaseSession(false);
+                if (session == null) {
+                    if (showToast) {
+                        runOnUiThread(() -> Toast.makeText(MainActivity.this, "🔒 Session expirée : reconnectez-vous dans Synchronisation Cloud.", Toast.LENGTH_LONG).show());
+                    }
+                    return;
+                }
 
-                // 1. Gather favorites
-                List<String> favIds = db.getFavoriteChannelIds();
+                // 1. Gather playlists
+                JsonArray plArr = new JsonArray();
+                KeoDatabase.PlaylistItem activePl = db.getActivePlaylist();
+                if (activePl != null && activePl.serverUrl != null && !activePl.serverUrl.isEmpty()) {
+                    JsonObject plObj = new JsonObject();
+                    plObj.addProperty("id", activePl.id != null ? activePl.id : "active_xtream");
+                    plObj.addProperty("name", activePl.name != null ? activePl.name : "Abonnement Xtream");
+                    plObj.addProperty("type", activePl.type != null ? activePl.type : "xtream");
+                    plObj.addProperty("server_url", activePl.serverUrl);
+                    plObj.addProperty("username", activePl.username != null ? activePl.username : "");
+                    plObj.addProperty("password", activePl.password != null ? activePl.password : "");
+                    plArr.add(plObj);
+                }
+
+                // 2. Gather favorites (union with pending favorites so we never overwrite cloud before first sync ends)
+                Set<String> favSet = new HashSet<>(db.getFavoriteChannelIds());
+                favSet.addAll(db.getPendingFavoriteIds());
                 JsonArray favArr = new JsonArray();
-                for (String f : favIds) favArr.add(f);
+                for (String f : favSet) favArr.add(f);
 
-                // 2. Gather watched positions
+                // 3. Gather hidden bouquets & hidden channels
+                Set<String> hiddenGroupSet = new HashSet<>(db.getHiddenCategoryIds());
+                hiddenGroupSet.addAll(db.getPendingHiddenCategoryIds());
+                JsonArray hiddenGroupArr = new JsonArray();
+                for (String g : hiddenGroupSet) hiddenGroupArr.add(g);
+
+                JsonArray hiddenChanArr = new JsonArray();
+                for (String chId : db.getHiddenChannelIds()) hiddenChanArr.add(chId);
+
+                // 4. Gather watched positions
                 SharedPreferences posPrefs = getSharedPreferences(PlayerActivity.PREFS_POSITIONS, Context.MODE_PRIVATE);
                 String posJson = posPrefs.getString(PlayerActivity.KEY_POSITIONS_JSON, "{}");
                 JsonObject watchedObj = JsonParser.parseString(posJson).isJsonObject()
                         ? JsonParser.parseString(posJson).getAsJsonObject() : new JsonObject();
 
-                // 3. Gather settings
-                SharedPreferences playerPrefs = getSharedPreferences("keotv_player_prefs", MODE_PRIVATE);
-                JsonObject settingsObj = new JsonObject();
-                settingsObj.addProperty("hw_accel", playerPrefs.getBoolean("hw_accel", true));
-                settingsObj.addProperty("buffer_sec", playerPrefs.getString("buffer_sec", "15"));
-                settingsObj.addProperty("osd_timeout_sec", playerPrefs.getString("osd_timeout_sec", "5000"));
-                settingsObj.addProperty("epg_position", playerPrefs.getString("epg_position", "bottom"));
-                settingsObj.addProperty("font_scale", prefs.getFloat("pref_font_scale", 1.0f));
+                // 5. Gather settings
+                JsonObject settingsObj = gatherLocalSettingsJson();
 
-                // 4. Build PATCH payload
+                // 6. Build PostgREST upsert payload (id matches auth.uid())
+                String cleanEmail = email.trim().toLowerCase();
+                String label = cleanEmail.contains("@") ? cleanEmail.substring(0, cleanEmail.indexOf('@')) : cleanEmail;
+
                 JsonObject payload = new JsonObject();
+                payload.addProperty("id", session[1]);
+                payload.addProperty("email", cleanEmail);
+                payload.addProperty("user_label", label);
+                payload.add("playlists", plArr);
                 payload.add("favorites", favArr);
+                payload.add("hidden_groups", hiddenGroupArr);
+                payload.add("hidden_channels", hiddenChanArr);
                 payload.add("watched_positions", watchedObj);
                 payload.add("settings", settingsObj);
-                String isoNow = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).format(new Date());
+                String isoNow = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).format(new Date());
                 payload.addProperty("updated_at", isoNow);
 
-                String enc = URLEncoder.encode(cleanIdent, "UTF-8");
-                String urlStr = "https://qvfmfstwrkcerzlbemzb.supabase.co/rest/v1/keotv_users?or=(username.eq."
-                        + enc + ",id.eq.usr_" + enc + ",id.eq." + enc + ")";
-
-                URL url = new URL(urlStr);
-                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-                conn.setRequestMethod("POST");
-                conn.setRequestProperty("X-HTTP-Method-Override", "PATCH");
-                conn.setConnectTimeout(10000);
-                conn.setReadTimeout(15000);
-                conn.setRequestProperty("apikey", "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InF2Zm1mc3R3cmtjZXJ6bGJlbXpiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTIwNjE1NDksImV4cCI6MjEwNzYzNzU0OX0.-VCES2YX_FDjWct12sTgTaDtfqnqUfXfPcMS39UmRBs");
-                conn.setRequestProperty("Authorization", "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InF2Zm1mc3R3cmtjZXJ6bGJlbXpiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTIwNjE1NDksImV4cCI6MjEwNzYzNzU0OX0.-VCES2YX_FDjWct12sTgTaDtfqnqUfXfPcMS39UmRBs");
-                conn.setRequestProperty("Content-Type", "application/json");
-                conn.setRequestProperty("Prefer", "return=representation");
-                conn.setDoOutput(true);
-
                 byte[] out = payload.toString().getBytes(StandardCharsets.UTF_8);
-                conn.getOutputStream().write(out);
+                String urlStr = SUPABASE_URL + "/rest/v1/keotv_users?on_conflict=id";
 
-                int code = conn.getResponseCode();
+                int code = -1;
+                String respErr = "";
+                for (int attempt = 0; attempt < 2; attempt++) {
+                    HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+                    conn.setRequestMethod("POST");
+                    conn.setConnectTimeout(10000);
+                    conn.setReadTimeout(15000);
+                    conn.setRequestProperty("apikey", SUPABASE_ANON_KEY);
+                    conn.setRequestProperty("Authorization", "Bearer " + session[0]);
+                    conn.setRequestProperty("Content-Type", "application/json");
+                    conn.setRequestProperty("Prefer", "resolution=merge-duplicates,return=representation");
+                    conn.setDoOutput(true);
+                    conn.getOutputStream().write(out);
+
+                    code = conn.getResponseCode();
+                    if (code == 401 && attempt == 0) {
+                        String[] refreshed = ensureValidSupabaseSession(true);
+                        if (refreshed != null) {
+                            session = refreshed;
+                            continue;
+                        }
+                    }
+                    if (code < 200 || code >= 300) {
+                        respErr = extractSupabaseError(readStreamSafe(conn.getErrorStream()), code);
+                    }
+                    break;
+                }
+
                 if (code >= 200 && code < 300) {
                     if (showToast) {
-                        final int favCount = favIds.size();
-                        runOnUiThread(() -> Toast.makeText(MainActivity.this, "☁️ Sauvegarde Cloud réussie (" + favCount + " favoris & positions VOD sauvegardés)", Toast.LENGTH_SHORT).show());
+                        final int favCount = favSet.size();
+                        final int hiddenGroupCount = hiddenGroupSet.size();
+                        runOnUiThread(() -> Toast.makeText(MainActivity.this,
+                                "☁️ Sauvegarde Cloud réussie (" + favCount + " favoris, " + hiddenGroupCount + " bouquets masqués & réglages)",
+                                Toast.LENGTH_LONG).show());
                     }
                 } else {
-                    Log.w(TAG, "Cloud push failed with HTTP code: " + code);
+                    Log.w(TAG, "Cloud push failed HTTP " + code + ": " + respErr);
+                    if (showToast) {
+                        final int fCode = code;
+                        final String fErr = respErr;
+                        runOnUiThread(() -> Toast.makeText(MainActivity.this,
+                                "❌ Erreur sauvegarde Cloud (HTTP " + fCode + ") : " + fErr,
+                                Toast.LENGTH_LONG).show());
+                    }
                 }
             } catch (Exception e) {
                 Log.e(TAG, "Failed to push to cloud", e);
+                if (showToast) {
+                    final String err = e.getMessage() != null ? e.getMessage() : "Erreur réseau";
+                    runOnUiThread(() -> Toast.makeText(MainActivity.this, "❌ Erreur sauvegarde Cloud : " + err, Toast.LENGTH_LONG).show());
+                }
             }
         }).start();
     }
 
     private void syncCloudSilently() {
+        syncCloudSilently(false);
+    }
+
+    private void syncCloudSilently(final boolean force) {
         final SharedPreferences prefs = getSharedPreferences("keotv_prefs", MODE_PRIVATE);
-        final String ident = prefs.getString("cloud_username", "");
-        if (ident.isEmpty()) return;
+        final String email = prefs.getString("cloud_username", "");
+        if (email.isEmpty()) return;
+
+        long now = System.currentTimeMillis();
+        if (!force && (now - lastSilentSyncMs) < 30000L) {
+            return;
+        }
+        lastSilentSyncMs = now;
 
         new Thread(() -> {
             try {
-                String cleanIdent = ident.trim().toLowerCase();
-                String enc = URLEncoder.encode(cleanIdent, "UTF-8");
-                String urlStr = "https://qvfmfstwrkcerzlbemzb.supabase.co/rest/v1/keotv_users?or=(username.eq."
-                        + enc + ",id.eq.usr_" + enc + ",id.eq." + enc + ")&select=*";
+                String[] session = ensureValidSupabaseSession(false);
+                if (session == null) return;
 
-                URL url = new URL(urlStr);
-                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-                conn.setRequestMethod("GET");
-                conn.setConnectTimeout(8000);
-                conn.setReadTimeout(12000);
-                conn.setRequestProperty("apikey", "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InF2Zm1mc3R3cmtjZXJ6bGJlbXpiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTIwNjE1NDksImV4cCI6MjEwNzYzNzU0OX0.-VCES2YX_FDjWct12sTgTaDtfqnqUfXfPcMS39UmRBs");
-                conn.setRequestProperty("Authorization", "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InF2Zm1mc3R3cmtjZXJ6bGJlbXpiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTIwNjE1NDksImV4cCI6MjEwNzYzNzU0OX0.-VCES2YX_FDjWct12sTgTaDtfqnqUfXfPcMS39UmRBs");
-                conn.setRequestProperty("Accept", "application/json");
-
-                int code = conn.getResponseCode();
-                if (code != 200) return;
-
-                BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
-                StringBuilder sb = new StringBuilder();
-                String line;
-                while ((line = reader.readLine()) != null) sb.append(line);
-                reader.close();
-
-                JsonArray arr = JsonParser.parseString(sb.toString()).getAsJsonArray();
-                if (arr.size() == 0) return;
+                String cleanIdent = email.trim().toLowerCase();
+                JsonArray arr = fetchKeoUserProfile(session);
+                if (arr.size() == 0) {
+                    if (force) {
+                        pushAccountsToCloud(true);
+                    }
+                    return;
+                }
 
                 JsonObject userObj = arr.get(0).getAsJsonObject();
 
-                // 1. Merge Favorites (Union of Cloud & Local so neither device loses favorites)
+                // 1. Merge Favorites (Union of Cloud & Local + pending)
                 boolean favsChanged = false;
-                List<String> localFavs = db.getFavoriteChannelIds();
-                Set<String> mergedFavs = new HashSet<>(localFavs);
-                if (userObj.has("favorites") && !userObj.get("favorites").isJsonNull()) {
-                    JsonElement favEl = userObj.get("favorites");
-                    if (favEl.isJsonArray()) {
-                        JsonArray fArr = favEl.getAsJsonArray();
-                        for (int i = 0; i < fArr.size(); i++) {
-                            String fid = fArr.get(i).getAsString();
-                            if (mergedFavs.add(fid)) {
-                                favsChanged = true;
-                            }
-                        }
+                Set<String> localFavSet = new HashSet<>(db.getFavoriteChannelIds());
+                localFavSet.addAll(db.getPendingFavoriteIds());
+                Set<String> mergedFavs = new HashSet<>(localFavSet);
+                List<String> cloudFavs = parseIdListFromJson(userObj, "favorites");
+                for (String fid : cloudFavs) {
+                    if (mergedFavs.add(fid)) {
+                        favsChanged = true;
                     }
                 }
                 if (favsChanged) {
                     db.restoreFavorites(new ArrayList<>(mergedFavs));
                 }
 
-                // 2. Merge Watched Positions (Take newest updatedAt per URL)
+                // 2. Merge Hidden Groups & Hidden Channels
+                boolean hiddenChanged = false;
+                Set<String> mergedHiddenGroups = new HashSet<>(db.getHiddenCategoryIds());
+                mergedHiddenGroups.addAll(db.getPendingHiddenCategoryIds());
+                for (String gid : parseIdListFromJson(userObj, "hidden_groups")) {
+                    if (mergedHiddenGroups.add(gid)) hiddenChanged = true;
+                }
+                if (hiddenChanged) {
+                    db.restoreHiddenCategories(new ArrayList<>(mergedHiddenGroups));
+                }
+
+                Set<String> mergedHiddenChans = new HashSet<>(db.getHiddenChannelIds());
+                boolean hiddenChChanged = false;
+                for (String chId : parseIdListFromJson(userObj, "hidden_channels")) {
+                    if (mergedHiddenChans.add(chId)) hiddenChChanged = true;
+                }
+                if (hiddenChChanged) {
+                    db.restoreHiddenChannels(new ArrayList<>(mergedHiddenChans));
+                }
+
+                // 3. Merge Watched Positions (Take newest updatedAt per URL)
                 boolean positionsChanged = false;
                 SharedPreferences posPrefs = getSharedPreferences(PlayerActivity.PREFS_POSITIONS, Context.MODE_PRIVATE);
                 String localPosJson = posPrefs.getString(PlayerActivity.KEY_POSITIONS_JSON, "{}");
@@ -5281,19 +5673,13 @@ public class MainActivity extends AppCompatActivity {
                     posPrefs.edit().putString(PlayerActivity.KEY_POSITIONS_JSON, localRoot.toString()).apply();
                 }
 
-                // 3. Restore settings from Cloud
+                // 4. Restore settings from Cloud
                 if (userObj.has("settings") && userObj.get("settings").isJsonObject()) {
-                    JsonObject setObj = userObj.getAsJsonObject("settings");
-                    SharedPreferences.Editor pe = getSharedPreferences("keotv_player_prefs", MODE_PRIVATE).edit();
-                    if (setObj.has("hw_accel")) pe.putBoolean("hw_accel", setObj.get("hw_accel").getAsBoolean());
-                    if (setObj.has("buffer_sec")) pe.putString("buffer_sec", setObj.get("buffer_sec").getAsString());
-                    if (setObj.has("osd_timeout_sec")) pe.putString("osd_timeout_sec", setObj.get("osd_timeout_sec").getAsString());
-                    if (setObj.has("epg_position")) pe.putString("epg_position", setObj.get("epg_position").getAsString());
-                    pe.apply();
+                    applyCloudSettingsJson(userObj.getAsJsonObject("settings"));
                 }
 
                 final boolean fFavsChanged = favsChanged;
-                // 4. Update Header UI without detaching focused ViewHolders
+                final boolean fHiddenChanged = hiddenChanged;
                 runOnUiThread(() -> {
                     if (tvHeaderSyncInfo != null) {
                         tvHeaderSyncInfo.setText("☁️ " + cleanIdent + " (Synchronisé)");
@@ -5303,10 +5689,19 @@ public class MainActivity extends AppCompatActivity {
                             item.isFav = mergedFavs.contains(item.id);
                         }
                     }
+                    if (fHiddenChanged) {
+                        loadLocalData();
+                    }
+                    if (force) {
+                        Toast.makeText(MainActivity.this, "☁️ Synchronisation Cloud terminée", Toast.LENGTH_SHORT).show();
+                    }
                 });
 
-                // 5. Push merged union back to Supabase so both device and cloud are in parity
-                pushAccountsToCloud(false);
+                // 5. Push merged union back to Supabase only if local data could add to cloud
+                boolean hasLocalAdditions = mergedFavs.size() > cloudFavs.size() || !localFavSet.isEmpty() || localRoot.length() > 0;
+                if (force || hasLocalAdditions) {
+                    pushAccountsToCloud(false);
+                }
 
             } catch (Exception e) {
                 Log.w(TAG, "Silent cloud sync error: " + e.getMessage());
@@ -5356,7 +5751,10 @@ public class MainActivity extends AppCompatActivity {
 
             final SharedPreferences prefs = getSharedPreferences("keotv_prefs", MODE_PRIVATE);
             final String cloudUser = prefs.getString("cloud_username", "");
-            final boolean isCloudConnected = !cloudUser.isEmpty();
+            final boolean isCloudConnected = !cloudUser.isEmpty()
+                    && !prefs.getString("cloud_user_id", "").isEmpty()
+                    && (!prefs.getString("cloud_access_token", "").isEmpty()
+                        || !prefs.getString("cloud_refresh_token", "").isEmpty());
 
             AlertDialog.Builder builder = new AlertDialog.Builder(this);
             LinearLayout root = new LinearLayout(this);
@@ -5492,7 +5890,7 @@ public class MainActivity extends AppCompatActivity {
                             openingSubDialog[0] = true;
                             dialog.dismiss();
                             Toast.makeText(this, "Synchronisation Cloud en cours...", Toast.LENGTH_SHORT).show();
-                            syncCloudSilently();
+                            syncCloudSilently(true);
                             showSettingsDialog(idxCloudSyncNow);
                         }));
                 final int idxCloudLogout = listContainer.getChildCount();
@@ -5500,7 +5898,14 @@ public class MainActivity extends AppCompatActivity {
                         "Déconnecter votre profil Cloud de cet appareil", v -> {
                             openingSubDialog[0] = true;
                             dialog.dismiss();
-                            prefs.edit().remove("cloud_username").remove("cloud_password").apply();
+                            prefs.edit()
+                                    .remove("cloud_username")
+                                    .remove("cloud_password")
+                                    .remove("cloud_user_id")
+                                    .remove("cloud_access_token")
+                                    .remove("cloud_refresh_token")
+                                    .remove("cloud_token_expires_at")
+                                    .apply();
                             if (tvHeaderSyncInfo != null) tvHeaderSyncInfo.setText("");
                             Toast.makeText(this, "Compte Cloud déconnecté", Toast.LENGTH_SHORT).show();
                             showSettingsDialog(Math.max(0, idxCloudLogout - 2));
@@ -5522,6 +5927,19 @@ public class MainActivity extends AppCompatActivity {
                         openingSubDialog[0] = true;
                         dialog.dismiss();
                         showPlayerSettingsDialog(idxPlayerSettings);
+                    }));
+
+            // Chaînes masquées
+            final int idxHidden = listContainer.getChildCount();
+            int hiddenCount = 0;
+            try { hiddenCount = db.getHiddenChannelCount(); } catch (Throwable ignored) {}
+            listContainer.addView(createSettingsCard("🙈", "Chaînes masquées",
+                    hiddenCount == 0
+                            ? "Aucune chaîne masquée — appui long sur OK (ou touche Menu) sur une chaîne pour la masquer"
+                            : hiddenCount + " chaîne(s) masquée(s) — sélectionnez pour les réafficher", v -> {
+                        openingSubDialog[0] = true;
+                        dialog.dismiss();
+                        showHiddenChannelsDialog(idxHidden);
                     }));
 
             // 8. Purge Cache
@@ -6641,6 +7059,73 @@ public class MainActivity extends AppCompatActivity {
         dialog.show();
     }
 
+    // Appui long sur OK (ou touche Menu) sur une chaîne : proposer de la masquer
+    private void showChannelOptionsDialog(final KeoDatabase.ChannelItem item) {
+        if (item == null || item.id == null || isFinishing() || isDestroyed()) return;
+        new AlertDialog.Builder(this)
+                .setTitle(item.name != null ? item.name : "Chaîne")
+                .setMessage("Masquer cette chaîne ? Elle n'apparaîtra plus dans les listes.\n\nPour la réafficher : Paramètres > Chaînes masquées.")
+                .setPositiveButton("🙈 Masquer", (d, w) -> {
+                    final String hideId = item.id;
+                    final String hideGroup = item.groupId;
+                    final String hideName = item.name;
+                    new Thread(() -> {
+                        try {
+                            db.hideChannel(hideId, hideGroup);
+                        } catch (Throwable t) {
+                            Log.e(TAG, "hideChannel failed", t);
+                        }
+                        runOnUiThread(() -> {
+                            if (isFinishing() || isDestroyed()) return;
+                            pendingPostLoadFocusZone = "channels";
+                            Toast.makeText(MainActivity.this, "Chaîne masquée : " + (hideName != null ? hideName : ""), Toast.LENGTH_SHORT).show();
+                            loadLocalData();
+                        });
+                    }).start();
+                })
+                .setNegativeButton("Annuler", null)
+                .show();
+    }
+
+    // Paramètres > Chaînes masquées : liste des chaînes masquées, sélection = réafficher
+    private void showHiddenChannelsDialog(final int returnToSettingsIndex) {
+        final List<String[]> hidden = db.getHiddenChannels();
+        if (hidden.isEmpty()) {
+            Toast.makeText(this, "Aucune chaîne masquée", Toast.LENGTH_SHORT).show();
+            showSettingsDialog(returnToSettingsIndex);
+            return;
+        }
+        final String[] labels = new String[hidden.size()];
+        for (int i = 0; i < hidden.size(); i++) {
+            String[] h = hidden.get(i);
+            String name = (h[1] != null && !h[1].isEmpty()) ? h[1] : "(chaîne absente de la playlist)";
+            labels[i] = "👁 " + name + ((h[2] != null && !h[2].isEmpty()) ? "  —  " + h[2] : "");
+        }
+        final boolean[] keepOpen = new boolean[]{false};
+        AlertDialog hDialog = new AlertDialog.Builder(this)
+                .setTitle("🙈 Chaînes masquées (" + hidden.size() + ") — sélectionnez pour réafficher")
+                .setItems(labels, (d, which) -> {
+                    keepOpen[0] = true;
+                    db.unhideChannel(hidden.get(which)[0]);
+                    loadLocalData();
+                    Toast.makeText(this, "Chaîne réaffichée", Toast.LENGTH_SHORT).show();
+                    showHiddenChannelsDialog(returnToSettingsIndex);
+                })
+                .setNeutralButton("Tout réafficher", (d, w) -> {
+                    keepOpen[0] = true;
+                    db.unhideAllChannels();
+                    loadLocalData();
+                    Toast.makeText(this, "Toutes les chaînes sont réaffichées", Toast.LENGTH_SHORT).show();
+                    showSettingsDialog(returnToSettingsIndex);
+                })
+                .setNegativeButton("Retour", null)
+                .create();
+        hDialog.setOnDismissListener(d -> {
+            if (!keepOpen[0]) showSettingsDialog(returnToSettingsIndex);
+        });
+        hDialog.show();
+    }
+
     private static String osdTimeoutLabel(String ms) {
         if ("0".equals(ms)) return "Toujours affichées";
         try {
@@ -7404,9 +7889,21 @@ public class MainActivity extends AppCompatActivity {
                         }
                     });
 
+                    holder.itemView.setOnLongClickListener(v -> {
+                        showChannelOptionsDialog(item);
+                        return true;
+                    });
+
                     holder.itemView.setOnKeyListener((v, keyCode, event) -> {
                         int curPos = holder.getBindingAdapterPosition();
                         if (curPos == RecyclerView.NO_POSITION) curPos = pos;
+
+                        if (keyCode == KeyEvent.KEYCODE_MENU) {
+                            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                                showChannelOptionsDialog(item);
+                            }
+                            return true;
+                        }
 
                         if (event.getAction() == KeyEvent.ACTION_DOWN) {
                             if (!holder.isTimelineMode) {

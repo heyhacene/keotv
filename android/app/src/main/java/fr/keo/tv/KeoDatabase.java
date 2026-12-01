@@ -790,6 +790,15 @@ public class KeoDatabase extends SQLiteOpenHelper {
 
     public int restoreFavorites(List<String> favIds) {
         if (favIds == null || favIds.isEmpty()) return 0;
+        // Persister pour réapplication après téléchargement si la table channels est encore vide
+        try {
+            org.json.JSONArray arr = new org.json.JSONArray();
+            for (String id : favIds) {
+                if (id != null && !id.isEmpty()) arr.put(id);
+            }
+            setSetting("cloud_pending_favorites", arr.toString());
+        } catch (Exception ignored) {}
+
         SQLiteDatabase db = getWritableDatabase();
         db.beginTransaction();
         int count = 0;
@@ -807,6 +816,154 @@ public class KeoDatabase extends SQLiteOpenHelper {
             db.endTransaction();
         }
         return count;
+    }
+
+    public List<String> getPendingFavoriteIds() {
+        List<String> list = new ArrayList<>();
+        try {
+            String raw = getSetting("cloud_pending_favorites", "");
+            if (raw != null && !raw.isEmpty()) {
+                org.json.JSONArray arr = new org.json.JSONArray(raw);
+                for (int i = 0; i < arr.length(); i++) {
+                    String id = arr.optString(i, "");
+                    if (!id.isEmpty()) list.add(id);
+                }
+            }
+        } catch (Exception ignored) {}
+        return list;
+    }
+
+    public List<String> getHiddenCategoryIds() {
+        List<String> list = new ArrayList<>();
+        SQLiteDatabase db = getReadableDatabase();
+        Cursor c = null;
+        try {
+            c = db.rawQuery("SELECT id FROM categories WHERE is_hidden = 1", null);
+            while (c != null && c.moveToNext()) {
+                String id = c.getString(0);
+                if (id != null && !id.isEmpty()) list.add(id);
+            }
+        } catch (Exception e) {
+            android.util.Log.e("KeoDatabase", "getHiddenCategoryIds error: " + e.getMessage());
+        } finally {
+            if (c != null) try { c.close(); } catch (Exception ignored) {}
+        }
+        return list;
+    }
+
+    public List<String> getPendingHiddenCategoryIds() {
+        List<String> list = new ArrayList<>();
+        try {
+            String raw = getSetting("cloud_pending_hidden_groups", "");
+            if (raw != null && !raw.isEmpty()) {
+                org.json.JSONArray arr = new org.json.JSONArray(raw);
+                for (int i = 0; i < arr.length(); i++) {
+                    String id = arr.optString(i, "");
+                    if (!id.isEmpty()) list.add(id);
+                }
+            }
+        } catch (Exception ignored) {}
+        return list;
+    }
+
+    public void restoreHiddenCategories(List<String> catIds) {
+        if (catIds == null || catIds.isEmpty()) return;
+        try {
+            org.json.JSONArray arr = new org.json.JSONArray();
+            for (String id : catIds) {
+                if (id != null && !id.isEmpty()) arr.put(id);
+            }
+            setSetting("cloud_pending_hidden_groups", arr.toString());
+        } catch (Exception ignored) {}
+
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            SQLiteStatement stmt = db.compileStatement("UPDATE categories SET is_hidden = 1 WHERE id = ?");
+            for (String id : catIds) {
+                if (id == null || id.isEmpty()) continue;
+                stmt.bindString(1, id);
+                stmt.executeUpdateDelete();
+            }
+            db.setTransactionSuccessful();
+        } catch (Exception e) {
+            android.util.Log.e("KeoDatabase", "restoreHiddenCategories error: " + e.getMessage());
+        } finally {
+            db.endTransaction();
+        }
+    }
+
+    public void restoreHiddenChannels(List<String> chIds) {
+        if (chIds == null || chIds.isEmpty()) return;
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        long now = System.currentTimeMillis();
+        try {
+            SQLiteStatement stmt = db.compileStatement("INSERT OR IGNORE INTO hidden_channels (channel_id, hidden_at) VALUES (?, ?)");
+            for (String id : chIds) {
+                if (id == null || id.isEmpty()) continue;
+                stmt.bindString(1, id);
+                stmt.bindLong(2, now);
+                stmt.executeInsert();
+            }
+            db.setTransactionSuccessful();
+        } catch (Exception e) {
+            android.util.Log.e("KeoDatabase", "restoreHiddenChannels error: " + e.getMessage());
+        } finally {
+            db.endTransaction();
+        }
+    }
+
+    public void applyPendingCloudState() {
+        try {
+            String pendingFavRaw = getSetting("cloud_pending_favorites", "");
+            if (pendingFavRaw != null && !pendingFavRaw.isEmpty() && getChannelCount(null) > 0) {
+                List<String> favIds = getPendingFavoriteIds();
+                if (!favIds.isEmpty()) {
+                    SQLiteDatabase db = getWritableDatabase();
+                    db.beginTransaction();
+                    try {
+                        SQLiteStatement stmt = db.compileStatement("UPDATE channels SET is_fav = 1 WHERE id = ?");
+                        for (String id : favIds) {
+                            if (id == null || id.isEmpty()) continue;
+                            stmt.bindString(1, id);
+                            stmt.executeUpdateDelete();
+                        }
+                        db.setTransactionSuccessful();
+                    } finally {
+                        db.endTransaction();
+                    }
+                }
+                setSetting("cloud_pending_favorites", "");
+            }
+        } catch (Exception e) {
+            android.util.Log.e("KeoDatabase", "applyPendingCloudState favs error: " + e.getMessage());
+        }
+
+        try {
+            String pendingCatRaw = getSetting("cloud_pending_hidden_groups", "");
+            if (pendingCatRaw != null && !pendingCatRaw.isEmpty() && getCategoryCount(null) > 0) {
+                List<String> catIds = getPendingHiddenCategoryIds();
+                if (!catIds.isEmpty()) {
+                    SQLiteDatabase db = getWritableDatabase();
+                    db.beginTransaction();
+                    try {
+                        SQLiteStatement stmt = db.compileStatement("UPDATE categories SET is_hidden = 1 WHERE id = ?");
+                        for (String id : catIds) {
+                            if (id == null || id.isEmpty()) continue;
+                            stmt.bindString(1, id);
+                            stmt.executeUpdateDelete();
+                        }
+                        db.setTransactionSuccessful();
+                    } finally {
+                        db.endTransaction();
+                    }
+                }
+                setSetting("cloud_pending_hidden_groups", "");
+            }
+        } catch (Exception e) {
+            android.util.Log.e("KeoDatabase", "applyPendingCloudState cats error: " + e.getMessage());
+        }
     }
 
     private static final java.util.regex.Pattern PAT_LEAD_PIPES = java.util.regex.Pattern.compile("^(\\|[^|]{1,18})+\\|\\s*");
