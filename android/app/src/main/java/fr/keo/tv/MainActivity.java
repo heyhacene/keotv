@@ -298,6 +298,7 @@ public class MainActivity extends AppCompatActivity {
                     if (pl != null && pl.serverUrl != null && !pl.serverUrl.isEmpty()) {
                         updateHeaderPlaylistInfo(pl);
                         syncCloudSilently();
+                        maybeAutoSync(pl);
                     } else {
                         showCloudSyncDialog();
                     }
@@ -4741,6 +4742,28 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
+    private static boolean autoSyncChecked = false;
+
+    // Relance la synchronisation au lancement si la dernière date de plus de 24 h (une seule fois par lancement)
+    private void maybeAutoSync(KeoDatabase.PlaylistItem pl) {
+        if (autoSyncChecked || pl == null) return;
+        autoSyncChecked = true;
+        try {
+            if (pl.lastSyncAt == null || pl.lastSyncAt.isEmpty()) return;
+            java.util.Date last = new java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", java.util.Locale.FRANCE).parse(pl.lastSyncAt);
+            if (last == null) return;
+            long ageMs = System.currentTimeMillis() - last.getTime();
+            if (ageMs > 24L * 60L * 60L * 1000L) {
+                mainHandler.postDelayed(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    triggerSync();
+                }, 5000);
+            }
+        } catch (Throwable t) {
+            Log.e(TAG, "Auto-sync check failed", t);
+        }
+    }
+
     private void triggerSync() {
         KeoDatabase.PlaylistItem pl = db.getActivePlaylist();
         if (pl == null || pl.serverUrl == null || pl.serverUrl.isEmpty()) {
@@ -4752,6 +4775,7 @@ public class MainActivity extends AppCompatActivity {
         tvStatusBadge.setText("🔄 Synchronisation...");
         tvStatusBadge.setBackgroundColor(0xFF0284C7);
 
+        final String[] syncWarning = new String[]{null};
         xtreamClient.syncPlaylist(pl.serverUrl, pl.username, pl.password, db, new XtreamClient.SyncCallback() {
             @Override
             public void onProgress(String message) {
@@ -4759,13 +4783,32 @@ public class MainActivity extends AppCompatActivity {
             }
 
             @Override
+            public void onWarning(String message) {
+                syncWarning[0] = message;
+            }
+
+            @Override
             public void onSuccess(int liveCount, int vodCount, int seriesCount) {
                 runOnUiThread(() -> {
-                    tvStatusBadge.setText("✅ Prêt (" + liveCount + " chaînes, " + vodCount + " films, " + seriesCount + " séries)");
-                    tvStatusBadge.setBackgroundColor(0xFF132E27);
+                    final String warning = syncWarning[0];
+                    if (warning == null) {
+                        tvStatusBadge.setText("✅ Prêt (" + liveCount + " chaînes, " + vodCount + " films, " + seriesCount + " séries)");
+                        tvStatusBadge.setBackgroundColor(0xFF132E27);
+                    } else {
+                        tvStatusBadge.setText("⚠️ Partiel (" + liveCount + " chaînes, " + vodCount + " films, " + seriesCount + " séries)");
+                        tvStatusBadge.setBackgroundColor(0xFF78350F);
+                    }
                     loadLocalData();
                     if (db != null) db.warmUpSearchIndexAsync();
-                    Toast.makeText(MainActivity.this, "Synchronisation terminée avec succès !", Toast.LENGTH_LONG).show();
+                    if (warning == null) {
+                        Toast.makeText(MainActivity.this, "Synchronisation terminée avec succès !", Toast.LENGTH_LONG).show();
+                    } else if (!isFinishing() && !isDestroyed()) {
+                        new AlertDialog.Builder(MainActivity.this)
+                                .setTitle("⚠️ Synchronisation incomplète")
+                                .setMessage(warning + "\n\nLes données précédentes sont conservées. Relancez la synchronisation (bouton Sync) ou vérifiez votre connexion.")
+                                .setPositiveButton("Fermer", null)
+                                .show();
+                    }
                 });
             }
 
@@ -5479,6 +5522,19 @@ public class MainActivity extends AppCompatActivity {
                         openingSubDialog[0] = true;
                         dialog.dismiss();
                         showPlayerSettingsDialog(idxPlayerSettings);
+                    }));
+
+            // Chaînes masquées
+            final int idxHidden = listContainer.getChildCount();
+            int hiddenCount = 0;
+            try { hiddenCount = db.getHiddenChannelCount(); } catch (Throwable ignored) {}
+            listContainer.addView(createSettingsCard("🙈", "Chaînes masquées",
+                    hiddenCount == 0
+                            ? "Aucune chaîne masquée — appui long sur OK (ou touche Menu) sur une chaîne pour la masquer"
+                            : hiddenCount + " chaîne(s) masquée(s) — sélectionnez pour les réafficher", v -> {
+                        openingSubDialog[0] = true;
+                        dialog.dismiss();
+                        showHiddenChannelsDialog(idxHidden);
                     }));
 
             // 8. Purge Cache
@@ -6598,6 +6654,83 @@ public class MainActivity extends AppCompatActivity {
         dialog.show();
     }
 
+    // Appui long sur OK (ou touche Menu) sur une chaîne : proposer de la masquer
+    private void showChannelOptionsDialog(final KeoDatabase.ChannelItem item) {
+        if (item == null || item.id == null || isFinishing() || isDestroyed()) return;
+        new AlertDialog.Builder(this)
+                .setTitle(item.name != null ? item.name : "Chaîne")
+                .setMessage("Masquer cette chaîne ? Elle n'apparaîtra plus dans les listes.\n\nPour la réafficher : Paramètres > Chaînes masquées.")
+                .setPositiveButton("🙈 Masquer", (d, w) -> {
+                    final String hideId = item.id;
+                    final String hideGroup = item.groupId;
+                    final String hideName = item.name;
+                    new Thread(() -> {
+                        try {
+                            db.hideChannel(hideId, hideGroup);
+                        } catch (Throwable t) {
+                            Log.e(TAG, "hideChannel failed", t);
+                        }
+                        runOnUiThread(() -> {
+                            if (isFinishing() || isDestroyed()) return;
+                            pendingPostLoadFocusZone = "channels";
+                            Toast.makeText(MainActivity.this, "Chaîne masquée : " + (hideName != null ? hideName : ""), Toast.LENGTH_SHORT).show();
+                            loadLocalData();
+                        });
+                    }).start();
+                })
+                .setNegativeButton("Annuler", null)
+                .show();
+    }
+
+    // Paramètres > Chaînes masquées : liste des chaînes masquées, sélection = réafficher
+    private void showHiddenChannelsDialog(final int returnToSettingsIndex) {
+        final List<String[]> hidden = db.getHiddenChannels();
+        if (hidden.isEmpty()) {
+            Toast.makeText(this, "Aucune chaîne masquée", Toast.LENGTH_SHORT).show();
+            showSettingsDialog(returnToSettingsIndex);
+            return;
+        }
+        final String[] labels = new String[hidden.size()];
+        for (int i = 0; i < hidden.size(); i++) {
+            String[] h = hidden.get(i);
+            String name = (h[1] != null && !h[1].isEmpty()) ? h[1] : "(chaîne absente de la playlist)";
+            labels[i] = "👁 " + name + ((h[2] != null && !h[2].isEmpty()) ? "  —  " + h[2] : "");
+        }
+        final boolean[] keepOpen = new boolean[]{false};
+        AlertDialog hDialog = new AlertDialog.Builder(this)
+                .setTitle("🙈 Chaînes masquées (" + hidden.size() + ") — sélectionnez pour réafficher")
+                .setItems(labels, (d, which) -> {
+                    keepOpen[0] = true;
+                    db.unhideChannel(hidden.get(which)[0]);
+                    loadLocalData();
+                    Toast.makeText(this, "Chaîne réaffichée", Toast.LENGTH_SHORT).show();
+                    showHiddenChannelsDialog(returnToSettingsIndex);
+                })
+                .setNeutralButton("Tout réafficher", (d, w) -> {
+                    keepOpen[0] = true;
+                    db.unhideAllChannels();
+                    loadLocalData();
+                    Toast.makeText(this, "Toutes les chaînes sont réaffichées", Toast.LENGTH_SHORT).show();
+                    showSettingsDialog(returnToSettingsIndex);
+                })
+                .setNegativeButton("Retour", null)
+                .create();
+        hDialog.setOnDismissListener(d -> {
+            if (!keepOpen[0]) showSettingsDialog(returnToSettingsIndex);
+        });
+        hDialog.show();
+    }
+
+    private static String osdTimeoutLabel(String ms) {
+        if ("0".equals(ms)) return "Toujours affichées";
+        try {
+            int sec = Integer.parseInt(ms.trim()) / 1000;
+            return sec + " secondes" + (sec == 5 ? " (Standard)" : "");
+        } catch (Exception e) {
+            return "5 secondes (Standard)";
+        }
+    }
+
     private void showPlayerSettingsDialog() {
         showPlayerSettingsDialog(-1);
     }
@@ -6609,10 +6742,12 @@ public class MainActivity extends AppCompatActivity {
         boolean hwAccel = prefs.getBoolean("hw_accel", true);
         String bufferSize = prefs.getString("buffer_sec", "15");
         final boolean[] openingBufferDialog = new boolean[]{false};
+        final String osdMs = prefs.getString("osd_timeout_sec", "5000");
 
         String[] options = {
                 "Accélération Matérielle : " + (hwAccel ? "✅ Activée" : "❌ Désactivée"),
-                "Tampon de diffusion : " + bufferSize + " secondes (Recommandé: 15s)"
+                "Tampon de diffusion : " + bufferSize + " secondes (Recommandé: 15s)",
+                "Durée d'affichage des infos : " + osdTimeoutLabel(osdMs)
         };
 
         AlertDialog dialog = new AlertDialog.Builder(this)
@@ -6635,6 +6770,20 @@ public class MainActivity extends AppCompatActivity {
                                 .create();
                         bDialog.setOnDismissListener(bd -> showPlayerSettingsDialog(returnToSettingsIndex));
                         bDialog.show();
+                    } else if (which == 2) {
+                        openingBufferDialog[0] = true;
+                        final String[] osdLabels = {"3 secondes", "5 secondes (Standard)", "10 secondes", "15 secondes", "30 secondes", "Toujours affichées"};
+                        final String[] osdValues = {"3000", "5000", "10000", "15000", "30000", "0"};
+                        AlertDialog oDialog = new AlertDialog.Builder(this)
+                                .setTitle("Durée d'affichage des infos du lecteur")
+                                .setItems(osdLabels, (od, ow) -> {
+                                    prefs.edit().putString("osd_timeout_sec", osdValues[ow]).apply();
+                                    Toast.makeText(this, "Durée d'affichage : " + osdLabels[ow], Toast.LENGTH_SHORT).show();
+                                })
+                                .setNegativeButton("Retour", null)
+                                .create();
+                        oDialog.setOnDismissListener(od -> showPlayerSettingsDialog(returnToSettingsIndex));
+                        oDialog.show();
                     }
                 })
                 .setNegativeButton("Fermer", null)
@@ -7335,9 +7484,21 @@ public class MainActivity extends AppCompatActivity {
                         }
                     });
 
+                    holder.itemView.setOnLongClickListener(v -> {
+                        showChannelOptionsDialog(item);
+                        return true;
+                    });
+
                     holder.itemView.setOnKeyListener((v, keyCode, event) -> {
                         int curPos = holder.getBindingAdapterPosition();
                         if (curPos == RecyclerView.NO_POSITION) curPos = pos;
+
+                        if (keyCode == KeyEvent.KEYCODE_MENU) {
+                            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                                showChannelOptionsDialog(item);
+                            }
+                            return true;
+                        }
 
                         if (event.getAction() == KeyEvent.ACTION_DOWN) {
                             if (!holder.isTimelineMode) {

@@ -298,6 +298,7 @@ public class MainActivity extends AppCompatActivity {
                     if (pl != null && pl.serverUrl != null && !pl.serverUrl.isEmpty()) {
                         updateHeaderPlaylistInfo(pl);
                         syncCloudSilently();
+                        maybeAutoSync(pl);
                     } else {
                         showCloudSyncDialog();
                     }
@@ -4741,6 +4742,28 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
+    private static boolean autoSyncChecked = false;
+
+    // Relance la synchronisation au lancement si la dernière date de plus de 24 h (une seule fois par lancement)
+    private void maybeAutoSync(KeoDatabase.PlaylistItem pl) {
+        if (autoSyncChecked || pl == null) return;
+        autoSyncChecked = true;
+        try {
+            if (pl.lastSyncAt == null || pl.lastSyncAt.isEmpty()) return;
+            java.util.Date last = new java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", java.util.Locale.FRANCE).parse(pl.lastSyncAt);
+            if (last == null) return;
+            long ageMs = System.currentTimeMillis() - last.getTime();
+            if (ageMs > 24L * 60L * 60L * 1000L) {
+                mainHandler.postDelayed(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    triggerSync();
+                }, 5000);
+            }
+        } catch (Throwable t) {
+            Log.e(TAG, "Auto-sync check failed", t);
+        }
+    }
+
     private void triggerSync() {
         KeoDatabase.PlaylistItem pl = db.getActivePlaylist();
         if (pl == null || pl.serverUrl == null || pl.serverUrl.isEmpty()) {
@@ -4752,6 +4775,7 @@ public class MainActivity extends AppCompatActivity {
         tvStatusBadge.setText("🔄 Synchronisation...");
         tvStatusBadge.setBackgroundColor(0xFF0284C7);
 
+        final String[] syncWarning = new String[]{null};
         xtreamClient.syncPlaylist(pl.serverUrl, pl.username, pl.password, db, new XtreamClient.SyncCallback() {
             @Override
             public void onProgress(String message) {
@@ -4759,13 +4783,32 @@ public class MainActivity extends AppCompatActivity {
             }
 
             @Override
+            public void onWarning(String message) {
+                syncWarning[0] = message;
+            }
+
+            @Override
             public void onSuccess(int liveCount, int vodCount, int seriesCount) {
                 runOnUiThread(() -> {
-                    tvStatusBadge.setText("✅ Prêt (" + liveCount + " chaînes, " + vodCount + " films, " + seriesCount + " séries)");
-                    tvStatusBadge.setBackgroundColor(0xFF132E27);
+                    final String warning = syncWarning[0];
+                    if (warning == null) {
+                        tvStatusBadge.setText("✅ Prêt (" + liveCount + " chaînes, " + vodCount + " films, " + seriesCount + " séries)");
+                        tvStatusBadge.setBackgroundColor(0xFF132E27);
+                    } else {
+                        tvStatusBadge.setText("⚠️ Partiel (" + liveCount + " chaînes, " + vodCount + " films, " + seriesCount + " séries)");
+                        tvStatusBadge.setBackgroundColor(0xFF78350F);
+                    }
                     loadLocalData();
                     if (db != null) db.warmUpSearchIndexAsync();
-                    Toast.makeText(MainActivity.this, "Synchronisation terminée avec succès !", Toast.LENGTH_LONG).show();
+                    if (warning == null) {
+                        Toast.makeText(MainActivity.this, "Synchronisation terminée avec succès !", Toast.LENGTH_LONG).show();
+                    } else if (!isFinishing() && !isDestroyed()) {
+                        new AlertDialog.Builder(MainActivity.this)
+                                .setTitle("⚠️ Synchronisation incomplète")
+                                .setMessage(warning + "\n\nLes données précédentes sont conservées. Relancez la synchronisation (bouton Sync) ou vérifiez votre connexion.")
+                                .setPositiveButton("Fermer", null)
+                                .show();
+                    }
                 });
             }
 
@@ -6598,6 +6641,16 @@ public class MainActivity extends AppCompatActivity {
         dialog.show();
     }
 
+    private static String osdTimeoutLabel(String ms) {
+        if ("0".equals(ms)) return "Toujours affichées";
+        try {
+            int sec = Integer.parseInt(ms.trim()) / 1000;
+            return sec + " secondes" + (sec == 5 ? " (Standard)" : "");
+        } catch (Exception e) {
+            return "5 secondes (Standard)";
+        }
+    }
+
     private void showPlayerSettingsDialog() {
         showPlayerSettingsDialog(-1);
     }
@@ -6609,10 +6662,12 @@ public class MainActivity extends AppCompatActivity {
         boolean hwAccel = prefs.getBoolean("hw_accel", true);
         String bufferSize = prefs.getString("buffer_sec", "15");
         final boolean[] openingBufferDialog = new boolean[]{false};
+        final String osdMs = prefs.getString("osd_timeout_sec", "5000");
 
         String[] options = {
                 "Accélération Matérielle : " + (hwAccel ? "✅ Activée" : "❌ Désactivée"),
-                "Tampon de diffusion : " + bufferSize + " secondes (Recommandé: 15s)"
+                "Tampon de diffusion : " + bufferSize + " secondes (Recommandé: 15s)",
+                "Durée d'affichage des infos : " + osdTimeoutLabel(osdMs)
         };
 
         AlertDialog dialog = new AlertDialog.Builder(this)
@@ -6635,6 +6690,20 @@ public class MainActivity extends AppCompatActivity {
                                 .create();
                         bDialog.setOnDismissListener(bd -> showPlayerSettingsDialog(returnToSettingsIndex));
                         bDialog.show();
+                    } else if (which == 2) {
+                        openingBufferDialog[0] = true;
+                        final String[] osdLabels = {"3 secondes", "5 secondes (Standard)", "10 secondes", "15 secondes", "30 secondes", "Toujours affichées"};
+                        final String[] osdValues = {"3000", "5000", "10000", "15000", "30000", "0"};
+                        AlertDialog oDialog = new AlertDialog.Builder(this)
+                                .setTitle("Durée d'affichage des infos du lecteur")
+                                .setItems(osdLabels, (od, ow) -> {
+                                    prefs.edit().putString("osd_timeout_sec", osdValues[ow]).apply();
+                                    Toast.makeText(this, "Durée d'affichage : " + osdLabels[ow], Toast.LENGTH_SHORT).show();
+                                })
+                                .setNegativeButton("Retour", null)
+                                .create();
+                        oDialog.setOnDismissListener(od -> showPlayerSettingsDialog(returnToSettingsIndex));
+                        oDialog.show();
                     }
                 })
                 .setNegativeButton("Fermer", null)

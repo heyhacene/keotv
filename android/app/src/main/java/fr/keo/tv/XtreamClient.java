@@ -39,6 +39,7 @@ import javax.net.ssl.X509TrustManager;
 public class XtreamClient {
 
     private static final String TAG = "XtreamClient";
+    private static final int CATALOG_READ_TIMEOUT_MS = 90000; // gros catalogues (films, séries)
     private static final String USER_AGENT = "IPTVSmartersPro/3.1.5 (Linux; Android 12)";
     private static final ExecutorService TIMELINE_EXECUTOR = Executors.newFixedThreadPool(2);
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -64,6 +65,7 @@ public class XtreamClient {
     public interface SyncCallback {
         void onProgress(String message);
         void onSuccess(int liveCount, int vodCount, int seriesCount);
+        void onWarning(String message);
         void onError(String error);
     }
 
@@ -224,6 +226,8 @@ public class XtreamClient {
                     }
                     db.bulkInsertChannels(liveChannels, "live");
 
+                    final StringBuilder syncWarnings = new StringBuilder();
+
                     // 4. Fetch VOD Categories & Streams (Films)
                     int vodCount = 0;
                     try {
@@ -247,11 +251,9 @@ public class XtreamClient {
                             c.isAdult = isAdultCategory(catName);
                             vodCategories.add(c);
                         }
-                        db.bulkInsertCategories(vodCategories, "vod");
-
                         postProgress(callback, "Téléchargement du catalogue Films (VOD)...");
                         String vodStreamsUrl = server + "/player_api.php?username=" + encUser + "&password=" + encPass + "&action=get_vod_streams";
-                        String vodStreamsJson = fetchUrl(vodStreamsUrl);
+                        String vodStreamsJson = fetchUrl(vodStreamsUrl, CATALOG_READ_TIMEOUT_MS);
                         List<JsonObject> vodStreamObjects = parseJsonList(vodStreamsJson);
                         List<KeoDatabase.ChannelItem> vodMovies = new ArrayList<>();
 
@@ -327,10 +329,15 @@ public class XtreamClient {
 
                             vodMovies.add(ch);
                         }
+                        if (vodMovies.isEmpty()) {
+                            throw new Exception("le serveur n'a renvoyé aucun film");
+                        }
+                        db.bulkInsertCategories(vodCategories, "vod");
                         db.bulkInsertChannels(vodMovies, "vod");
                         vodCount = vodMovies.size();
                     } catch (Throwable t) {
                         Log.e(TAG, "Erreur téléchargement VOD (Films)", t);
+                        syncWarnings.append("Films non mis à jour : ").append(describeSyncError(t)).append("\n");
                     }
 
                     // 5. Fetch Series Categories & Series
@@ -356,10 +363,8 @@ public class XtreamClient {
                             c.isAdult = isAdultCategory(catName);
                             seriesCategories.add(c);
                         }
-                        db.bulkInsertCategories(seriesCategories, "series");
-
                         String seriesStreamsUrl = server + "/player_api.php?username=" + encUser + "&password=" + encPass + "&action=get_series";
-                        String seriesStreamsJson = fetchUrl(seriesStreamsUrl);
+                        String seriesStreamsJson = fetchUrl(seriesStreamsUrl, CATALOG_READ_TIMEOUT_MS);
                         List<JsonObject> seriesStreamObjects = parseJsonList(seriesStreamsJson);
                         List<KeoDatabase.ChannelItem> seriesList = new ArrayList<>();
 
@@ -429,10 +434,15 @@ public class XtreamClient {
 
                             seriesList.add(ch);
                         }
+                        if (seriesList.isEmpty()) {
+                            throw new Exception("le serveur n'a renvoyé aucune série");
+                        }
+                        db.bulkInsertCategories(seriesCategories, "series");
                         db.bulkInsertChannels(seriesList, "series");
                         seriesCount = seriesList.size();
                     } catch (Throwable t) {
                         Log.e(TAG, "Erreur téléchargement Séries", t);
+                        syncWarnings.append("Séries non mises à jour : ").append(describeSyncError(t)).append("\n");
                     }
 
                     db.updateCategoryCounts();
@@ -440,10 +450,12 @@ public class XtreamClient {
                     final int finalLiveCount = liveChannels.size();
                     final int finalVodCount = vodCount;
                     final int finalSeriesCount = seriesCount;
+                    final String finalWarnings = syncWarnings.toString().trim();
 
                     mainHandler.post(new Runnable() {
                         @Override
                         public void run() {
+                            if (!finalWarnings.isEmpty()) callback.onWarning(finalWarnings);
                             callback.onSuccess(finalLiveCount, finalVodCount, finalSeriesCount);
                         }
                     });
@@ -545,6 +557,13 @@ public class XtreamClient {
         });
     }
 
+    private static String describeSyncError(Throwable t) {
+        if (t instanceof java.net.SocketTimeoutException) return "le serveur a mis trop de temps à répondre";
+        if (t instanceof OutOfMemoryError) return "mémoire insuffisante sur cet appareil";
+        String m = t.getMessage();
+        return (m != null && !m.isEmpty()) ? m : t.getClass().getSimpleName();
+    }
+
     private void postProgress(final SyncCallback callback, final String message) {
         mainHandler.post(new Runnable() {
             @Override
@@ -621,6 +640,10 @@ public class XtreamClient {
     }
 
     public static String fetchUrl(String urlStr) throws Exception {
+        return fetchUrl(urlStr, 12000);
+    }
+
+    public static String fetchUrl(String urlStr, int readTimeoutMs) throws Exception {
         String currentUrl = urlStr;
         int redirects = 0;
 
@@ -633,7 +656,7 @@ public class XtreamClient {
             conn.setRequestProperty("Accept", "application/json, text/plain, */*");
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(8000);
-            conn.setReadTimeout(12000);
+            conn.setReadTimeout(readTimeoutMs);
 
             int code = conn.getResponseCode();
 
