@@ -5839,6 +5839,7 @@ public class MainActivity extends AppCompatActivity {
                         openingSubDialog[0] = true;
                         dialog.dismiss();
                         prefs.edit().putBoolean("pref_show_favorites_category", !showFavs).apply();
+                        pushAccountsToCloud(false);
                         loadLocalData();
                         Toast.makeText(this, !showFavs ? "Favoris en tête activés" : "Favoris en tête masqués", Toast.LENGTH_SHORT).show();
                         showSettingsDialog(idxFavs);
@@ -5852,6 +5853,7 @@ public class MainActivity extends AppCompatActivity {
                         openingSubDialog[0] = true;
                         dialog.dismiss();
                         prefs.edit().putBoolean("pref_show_for_you", !showForYou).apply();
+                        pushAccountsToCloud(false);
                         loadLocalData();
                         Toast.makeText(this, !showForYou ? "Recommandations activées" : "Recommandations masquées", Toast.LENGTH_SHORT).show();
                         showSettingsDialog(idxForYou);
@@ -6461,6 +6463,7 @@ public class MainActivity extends AppCompatActivity {
                             // Action: Hide / Show 👁️
                             TextView btnEye = createManagerMiniBtn(cat.isHidden ? "🙈" : "👁️", v -> {
                                 db.toggleCategoryHidden(cat.id, !cat.isHidden);
+                                pushAccountsToCloud(false);
                                 run();
                             });
                             row.addView(btnEye);
@@ -6651,11 +6654,13 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
+        final int[] pendingFocusIndex = new int[]{-1};
         final Runnable refreshChannels = new Runnable() {
             @Override
             public void run() {
                 new Thread(() -> {
-                    final List<KeoDatabase.ChannelItem> channels = db.getChannelsByGroup(cat.id);
+                    final List<KeoDatabase.ChannelItem> channels = db.getChannelsByGroupIncludeHidden(cat.id);
+                    final Set<String> hiddenIds = db.getHiddenChannelIds();
                     runOnUiThread(() -> {
                         listContainer.removeAllViews();
                         if (channels.isEmpty()) {
@@ -6672,6 +6677,7 @@ public class MainActivity extends AppCompatActivity {
                             final KeoDatabase.ChannelItem ch = channels.get(i);
                             final KeoDatabase.ChannelItem prevCh = (i > 0) ? channels.get(i - 1) : null;
                             final KeoDatabase.ChannelItem nextCh = (i < channels.size() - 1) ? channels.get(i + 1) : null;
+                            final boolean isHidden = hiddenIds.contains(ch.id);
 
                             LinearLayout row = new LinearLayout(MainActivity.this);
                             row.setOrientation(LinearLayout.HORIZONTAL);
@@ -6680,9 +6686,9 @@ public class MainActivity extends AppCompatActivity {
                             row.setFocusable(false);
 
                             GradientDrawable rowBg = new GradientDrawable();
-                            rowBg.setColor(0xFF1E293B);
+                            rowBg.setColor(isHidden ? 0x221E293B : 0xFF1E293B);
                             rowBg.setCornerRadius(dpToPx(8));
-                            rowBg.setStroke(dpToPx(1), 0xFF334155);
+                            rowBg.setStroke(dpToPx(1), isHidden ? 0xFF1E293B : 0xFF334155);
                             row.setBackground(rowBg);
 
                             LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
@@ -6691,10 +6697,10 @@ public class MainActivity extends AppCompatActivity {
                             row.setLayoutParams(rowLp);
 
                             TextView tvChName = new TextView(MainActivity.this);
-                            tvChName.setText((index + 1) + ". " + ch.name);
+                            tvChName.setText((index + 1) + ". " + ch.name + (isHidden ? " (Masquée)" : ""));
                             tvChName.setTextSize(13f);
                             tvChName.setTypeface(Typeface.DEFAULT_BOLD);
-                            tvChName.setTextColor(Color.WHITE);
+                            tvChName.setTextColor(isHidden ? 0xFF64748B : Color.WHITE);
                             row.addView(tvChName, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
 
                             // Action: Move Up ▲
@@ -6719,12 +6725,31 @@ public class MainActivity extends AppCompatActivity {
                             btnDown.setAlpha(nextCh != null ? 1.0f : 0.3f);
                             row.addView(btnDown);
 
+                            // Action: Hide / Show 👁️
+                            TextView btnEye = createManagerMiniBtn(isHidden ? "🙈" : "👁️", v -> {
+                                if (isHidden) {
+                                    db.unhideChannel(ch.id);
+                                } else {
+                                    db.hideChannel(ch.id, cat.id);
+                                }
+                                pendingFocusIndex[0] = index;
+                                pushAccountsToCloud(false);
+                                run();
+                            });
+                            row.addView(btnEye);
+
                             // Action: Favorite Star
                             TextView btnStar = createManagerMiniBtn(ch.isFav ? "⭐" : "☆", v -> {
                                 db.toggleFavorite(ch.id);
+                                pushAccountsToCloud(false);
                                 run();
                             });
                             row.addView(btnStar);
+
+                            if (pendingFocusIndex[0] == index) {
+                                pendingFocusIndex[0] = -1;
+                                btnEye.post(btnEye::requestFocus);
+                            }
 
                             listContainer.addView(row);
                         }
@@ -6733,6 +6758,7 @@ public class MainActivity extends AppCompatActivity {
             }
         };
 
+        dialog.setOnDismissListener(d -> loadLocalData());
         dialog.show();
         refreshChannels.run();
     }
@@ -7072,6 +7098,7 @@ public class MainActivity extends AppCompatActivity {
                     new Thread(() -> {
                         try {
                             db.hideChannel(hideId, hideGroup);
+                            pushAccountsToCloud(false);
                         } catch (Throwable t) {
                             Log.e(TAG, "hideChannel failed", t);
                         }
@@ -7107,6 +7134,7 @@ public class MainActivity extends AppCompatActivity {
                 .setItems(labels, (d, which) -> {
                     keepOpen[0] = true;
                     db.unhideChannel(hidden.get(which)[0]);
+                    pushAccountsToCloud(false);
                     loadLocalData();
                     Toast.makeText(this, "Chaîne réaffichée", Toast.LENGTH_SHORT).show();
                     showHiddenChannelsDialog(returnToSettingsIndex);
@@ -7114,6 +7142,7 @@ public class MainActivity extends AppCompatActivity {
                 .setNeutralButton("Tout réafficher", (d, w) -> {
                     keepOpen[0] = true;
                     db.unhideAllChannels();
+                    pushAccountsToCloud(false);
                     loadLocalData();
                     Toast.makeText(this, "Toutes les chaînes sont réaffichées", Toast.LENGTH_SHORT).show();
                     showSettingsDialog(returnToSettingsIndex);
@@ -7160,6 +7189,7 @@ public class MainActivity extends AppCompatActivity {
                 .setItems(options, (d, which) -> {
                     if (which == 0) {
                         prefs.edit().putBoolean("hw_accel", !hwAccel).apply();
+                        pushAccountsToCloud(false);
                         Toast.makeText(this, "Accélération matérielle : " + (!hwAccel ? "Activée" : "Désactivée"), Toast.LENGTH_SHORT).show();
                     } else if (which == 1) {
                         openingBufferDialog[0] = true;
@@ -7169,6 +7199,7 @@ public class MainActivity extends AppCompatActivity {
                                 .setItems(buffers, (bd, bw) -> {
                                     String val = bw == 0 ? "5" : (bw == 1 ? "15" : "30");
                                     prefs.edit().putString("buffer_sec", val).apply();
+                                    pushAccountsToCloud(false);
                                     Toast.makeText(this, "Tampon défini à " + val + " secondes", Toast.LENGTH_SHORT).show();
                                 })
                                 .setNegativeButton("Retour", null)
@@ -7183,6 +7214,7 @@ public class MainActivity extends AppCompatActivity {
                                 .setTitle("Durée d'affichage des infos du lecteur")
                                 .setItems(osdLabels, (od, ow) -> {
                                     prefs.edit().putString("osd_timeout_sec", osdValues[ow]).apply();
+                                    pushAccountsToCloud(false);
                                     Toast.makeText(this, "Durée d'affichage : " + osdLabels[ow], Toast.LENGTH_SHORT).show();
                                 })
                                 .setNegativeButton("Retour", null)

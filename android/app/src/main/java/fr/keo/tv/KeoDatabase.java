@@ -657,6 +657,14 @@ public class KeoDatabase extends SQLiteOpenHelper {
 
     // Channels queries
     public List<ChannelItem> getChannelsByGroup(String groupId) {
+        return getChannelsByGroupInternal(groupId, false);
+    }
+
+    public List<ChannelItem> getChannelsByGroupIncludeHidden(String groupId) {
+        return getChannelsByGroupInternal(groupId, true);
+    }
+
+    private List<ChannelItem> getChannelsByGroupInternal(String groupId, boolean includeHidden) {
         if ("grp_favs".equals(groupId)) {
             return getFavoriteChannels();
         }
@@ -664,9 +672,10 @@ public class KeoDatabase extends SQLiteOpenHelper {
         List<ChannelItem> list = new ArrayList<>();
         SQLiteDatabase db = getReadableDatabase();
         Cursor c = null;
+        String hiddenClause = includeHidden ? "" : NOT_HIDDEN;
         try {
             c = db.rawQuery("SELECT " + CHANNEL_COLUMNS
-                    + " FROM channels WHERE group_id = ? AND is_separator = 0" + NOT_HIDDEN + " ORDER BY num ASC, name ASC", new String[]{groupId});
+                    + " FROM channels WHERE group_id = ? AND is_separator = 0" + hiddenClause + " ORDER BY num ASC, name ASC", new String[]{groupId});
             while (c != null && c.moveToNext()) {
                 list.add(cursorToChannel(c));
             }
