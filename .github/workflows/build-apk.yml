@@ -54,6 +54,11 @@ jobs:
 
       - name: Compilation Release et Signature Cryptographique Officielle Permanente
         working-directory: android
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASS: ${{ secrets.KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
         run: |
           chmod +x ./gradlew
           echo "🚀 Compilation Release officielle native avec Gradle..."
@@ -72,14 +77,19 @@ jobs:
             UNSIGNED_APK="aligned.apk"
           fi
 
-          KEYSTORE_PATH="../keystore/keotv.keystore"
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KS_PASS" ] || [ -z "$KEY_PASS" ] || [ -z "$KEY_ALIAS" ]; then
+            echo "::error::Secrets de signature manquants (KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_PASSWORD, KEY_ALIAS)"
+            exit 1
+          fi
+          KEYSTORE_PATH="$RUNNER_TEMP/keotv.keystore"
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$KEYSTORE_PATH"
           echo "🔑 Signature avec le trousseau cryptographique permanent KeoTV ($KEYSTORE_PATH)..."
 
           $APKSIGNER sign \
             --ks "$KEYSTORE_PATH" \
-            --ks-key-alias "keonote" \
-            --ks-pass "pass:keonotepassword" \
-            --key-pass "pass:keonotepassword" \
+            --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:KS_PASS \
+            --key-pass env:KEY_PASS \
             --v1-signing-enabled true \
             --v2-signing-enabled true \
             --v3-signing-enabled true \
@@ -89,6 +99,7 @@ jobs:
           echo "🛡️ Validation de l'APK signé cryptographiquement :"
           $APKSIGNER verify --verbose ../KeoTV.apk
           cp ../KeoTV.apk "../KeoTV-Build-${{ github.run_number }}.apk"
+          rm -f "$KEYSTORE_PATH"
 
       - name: Affichage des logs d'erreur de compilation
         if: failure()
