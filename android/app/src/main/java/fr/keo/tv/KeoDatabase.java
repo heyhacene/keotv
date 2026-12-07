@@ -321,6 +321,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
         SQLiteDatabase db = getReadableDatabase();
         Cursor c = db.rawQuery("SELECT id, name, type, server_url, username, password, exp_date, last_sync_at FROM playlists LIMIT 1", null);
         PlaylistItem item = null;
+        String rawPass = null;
         if (c.moveToFirst()) {
             item = new PlaylistItem();
             item.id = c.getString(0);
@@ -328,11 +329,24 @@ public class KeoDatabase extends SQLiteOpenHelper {
             item.type = c.getString(2);
             item.serverUrl = c.getString(3);
             item.username = c.getString(4);
-            item.password = c.getString(5);
+            rawPass = c.getString(5);
+            item.password = SecureVault.decrypt(rawPass);
             item.expDate = c.getString(6);
             item.lastSyncAt = c.getString(7);
         }
         c.close();
+        if (item != null && rawPass != null && !rawPass.isEmpty() && !SecureVault.isEncrypted(rawPass)) {
+            try {
+                String enc = SecureVault.encrypt(rawPass);
+                if (SecureVault.isEncrypted(enc)) {
+                    ContentValues cv = new ContentValues();
+                    cv.put("password", enc);
+                    getWritableDatabase().update("playlists", cv, "id = ?", new String[]{item.id});
+                }
+            } catch (Exception e) {
+                android.util.Log.w("KeoDatabase", "Migration chiffrement mot de passe ignoree: " + e.getMessage());
+            }
+        }
         return item;
     }
 
@@ -344,7 +358,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
         cv.put("type", pl.type != null ? pl.type : "xtream");
         cv.put("server_url", pl.serverUrl);
         cv.put("username", pl.username);
-        cv.put("password", pl.password);
+        cv.put("password", SecureVault.encrypt(pl.password));
         cv.put("exp_date", pl.expDate);
         cv.put("last_sync_at", pl.lastSyncAt);
         db.insertWithOnConflict("playlists", null, cv, SQLiteDatabase.CONFLICT_REPLACE);

@@ -31,6 +31,8 @@ import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.regex.Matcher;
@@ -94,6 +96,10 @@ public class UpdateManager {
                     }
 
                     String apkDownloadUrl = null;
+                    String apkAssetName = null;
+                    String exactShaUrl = null;
+                    String buildShaUrl = null;
+                    String genericShaUrl = null;
                     if (releaseObj.has("assets") && releaseObj.get("assets").isJsonArray()) {
                         JsonArray assets = releaseObj.getAsJsonArray("assets");
                         for (JsonElement el : assets) {
@@ -101,10 +107,31 @@ public class UpdateManager {
                             JsonObject asset = el.getAsJsonObject();
                             String name = asset.has("name") ? asset.get("name").getAsString() : "";
                             String downloadUrl = asset.has("browser_download_url") ? asset.get("browser_download_url").getAsString() : null;
+                            if (downloadUrl == null || !downloadUrl.startsWith("https://")) continue;
 
-                            if (downloadUrl != null && name.toLowerCase().endsWith(".apk")) {
-                                apkDownloadUrl = downloadUrl;
+                            String lower = name.toLowerCase(Locale.ROOT);
+                            if (lower.endsWith(".apk")) {
+                                if (apkDownloadUrl == null || name.startsWith("KeoTV-Build-")) {
+                                    apkDownloadUrl = downloadUrl;
+                                    apkAssetName = name;
+                                }
+                            } else if (lower.endsWith(".sha256")) {
                                 if (name.startsWith("KeoTV-Build-")) {
+                                    buildShaUrl = downloadUrl;
+                                } else if ("KeoTV.apk.sha256".equalsIgnoreCase(name)) {
+                                    genericShaUrl = downloadUrl;
+                                }
+                            }
+                        }
+                        if (apkAssetName != null) {
+                            String wanted = apkAssetName + ".sha256";
+                            for (JsonElement el : assets) {
+                                if (!el.isJsonObject()) continue;
+                                JsonObject asset = el.getAsJsonObject();
+                                String name = asset.has("name") ? asset.get("name").getAsString() : "";
+                                String downloadUrl = asset.has("browser_download_url") ? asset.get("browser_download_url").getAsString() : null;
+                                if (downloadUrl != null && downloadUrl.startsWith("https://") && wanted.equalsIgnoreCase(name)) {
+                                    exactShaUrl = downloadUrl;
                                     break;
                                 }
                             }
@@ -113,6 +140,7 @@ public class UpdateManager {
 
                     final int finalRemoteBuild = remoteBuild;
                     final String finalApkUrl = apkDownloadUrl;
+                    final String finalShaUrl = exactShaUrl != null ? exactShaUrl : (buildShaUrl != null ? buildShaUrl : genericShaUrl);
 
                     mainHandler.post(new Runnable() {
                         @Override
@@ -121,7 +149,7 @@ public class UpdateManager {
 
                             try {
                                 if (finalRemoteBuild > currentBuild && finalApkUrl != null) {
-                                    showUpdateAvailableDialog(context, currentBuild, finalRemoteBuild, finalApkUrl);
+                                    showUpdateAvailableDialog(context, currentBuild, finalRemoteBuild, finalApkUrl, finalShaUrl);
                                 } else if (manualCheck) {
                                     new AlertDialog.Builder(context)
                                             .setTitle("KeoTV est à jour")
@@ -172,17 +200,17 @@ public class UpdateManager {
         }
     }
 
-    private static void showUpdateAvailableDialog(final Context context, final int currentBuild, final int newBuild, final String downloadUrl) {
+    private static void showUpdateAvailableDialog(final Context context, final int currentBuild, final int newBuild, final String downloadUrl, final String sha256Url) {
         if (!isActivitySafe(context)) return;
 
         try {
             new AlertDialog.Builder(context)
                     .setTitle("🚀 Mise à jour KeoTV disponible")
-                    .setMessage("Une nouvelle version native est prête (Build " + newBuild + " vs actuelle " + currentBuild + ").\n\nSouhaitez-vous la télécharger et l'installer directement sur votre Android TV ?")
+                    .setMessage("Une nouvelle version native est prête (Build " + newBuild + " vs actuelle " + currentBuild + ").\n\nSouhaitez-vous la télécharger, vérifier son empreinte SHA-256 et l'installer directement ?")
                     .setPositiveButton("Installer maintenant", new DialogInterface.OnClickListener() {
                         @Override
                         public void onClick(DialogInterface dialog, int which) {
-                            downloadAndInstallApk(context, downloadUrl, newBuild);
+                            downloadAndInstallApk(context, downloadUrl, sha256Url, newBuild);
                         }
                     })
                     .setNegativeButton("Plus tard", null)
@@ -192,12 +220,73 @@ public class UpdateManager {
         }
     }
 
-    private static void downloadAndInstallApk(final Context context, final String downloadUrl, final int newBuild) {
+    private static HttpURLConnection openHttpsWithRedirects(String rawUrl, int connectTimeoutMs, int readTimeoutMs) throws Exception {
+        String currentUrl = rawUrl;
+        for (int hop = 0; hop <= 5; hop++) {
+            if (currentUrl == null || !currentUrl.startsWith("https://")) {
+                throw new SecurityException("URL non sécurisée (HTTPS requis) pour la mise à jour.");
+            }
+            HttpURLConnection conn = (HttpURLConnection) new URL(currentUrl).openConnection();
+            conn.setRequestProperty("User-Agent", "KeoTV-AndroidTV");
+            conn.setInstanceFollowRedirects(false);
+            conn.setConnectTimeout(connectTimeoutMs);
+            conn.setReadTimeout(readTimeoutMs);
+
+            int code = conn.getResponseCode();
+            if (code == HttpURLConnection.HTTP_MOVED_PERM || code == HttpURLConnection.HTTP_MOVED_TEMP
+                    || code == HttpURLConnection.HTTP_SEE_OTHER || code == 307 || code == 308) {
+                String location = conn.getHeaderField("Location");
+                conn.disconnect();
+                if (location == null || location.isEmpty()) {
+                    throw new Exception("Redirection invalide lors du téléchargement.");
+                }
+                currentUrl = location.startsWith("/") ? new URL(new URL(currentUrl), location).toString() : location;
+                continue;
+            }
+            if (code < 200 || code >= 300) {
+                conn.disconnect();
+                throw new Exception("Serveur HTTP " + code);
+            }
+            return conn;
+        }
+        throw new Exception("Trop de redirections HTTP lors du téléchargement.");
+    }
+
+    private static String fetchExpectedSha256(String sha256Url) throws Exception {
+        if (sha256Url == null || sha256Url.isEmpty()) {
+            throw new SecurityException("Empreinte SHA-256 absente de la release — installation annulée par sécurité.");
+        }
+        HttpURLConnection conn = openHttpsWithRedirects(sha256Url, 10000, 15000);
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = reader.readLine()) != null) {
+                sb.append(line).append('\n');
+            }
+            Matcher m = Pattern.compile("([a-fA-F0-9]{64})").matcher(sb.toString());
+            if (!m.find()) {
+                throw new Exception("Format d'empreinte SHA-256 invalide.");
+            }
+            return m.group(1).toLowerCase(Locale.ROOT);
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    private static String bytesToHex(byte[] bytes) {
+        StringBuilder sb = new StringBuilder(bytes.length * 2);
+        for (byte b : bytes) {
+            sb.append(String.format(Locale.ROOT, "%02x", b & 0xff));
+        }
+        return sb.toString();
+    }
+
+    private static void downloadAndInstallApk(final Context context, final String downloadUrl, final String sha256Url, final int newBuild) {
         if (!isActivitySafe(context)) return;
 
         final ProgressDialog progress = new ProgressDialog(context);
         progress.setTitle("Mise à jour KeoTV (Build " + newBuild + ")");
-        progress.setMessage("Téléchargement du package en cours...");
+        progress.setMessage("Vérification de sécurité & téléchargement...");
         progress.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);
         progress.setMax(100);
         progress.setProgress(0);
@@ -212,7 +301,10 @@ public class UpdateManager {
             @Override
             public void run() {
                 File outputFile = null;
+                HttpURLConnection conn = null;
                 try {
+                    String expectedHash = fetchExpectedSha256(sha256Url);
+
                     // Internal cache is always available and safe
                     File cacheDir = context.getCacheDir();
                     outputFile = new File(cacheDir, "KeoTV-update.apk");
@@ -220,50 +312,44 @@ public class UpdateManager {
                         outputFile.delete();
                     }
 
-                    URL url = new URL(downloadUrl);
-                    HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-                    conn.setRequestProperty("User-Agent", "KeoTV-AndroidTV");
-                    conn.setInstanceFollowRedirects(true);
-                    conn.setConnectTimeout(15000);
-                    conn.setReadTimeout(30000);
-
-                    int responseCode = conn.getResponseCode();
-                    if (responseCode == HttpURLConnection.HTTP_MOVED_PERM || responseCode == HttpURLConnection.HTTP_MOVED_TEMP || responseCode == 307 || responseCode == 308) {
-                        String newUrl = conn.getHeaderField("Location");
-                        conn.disconnect();
-                        url = new URL(newUrl);
-                        conn = (HttpURLConnection) url.openConnection();
-                        conn.setRequestProperty("User-Agent", "KeoTV-AndroidTV");
-                    }
-
+                    conn = openHttpsWithRedirects(downloadUrl, 15000, 30000);
                     int totalSize = conn.getContentLength();
-                    InputStream in = new BufferedInputStream(conn.getInputStream());
-                    FileOutputStream out = new FileOutputStream(outputFile);
+                    MessageDigest sha256 = MessageDigest.getInstance("SHA-256");
 
-                    byte[] buffer = new byte[16384];
-                    int count;
-                    long downloaded = 0;
+                    try (InputStream in = new BufferedInputStream(conn.getInputStream());
+                         FileOutputStream out = new FileOutputStream(outputFile)) {
+                        byte[] buffer = new byte[16384];
+                        int count;
+                        long downloaded = 0;
 
-                    while ((count = in.read(buffer)) != -1) {
-                        out.write(buffer, 0, count);
-                        downloaded += count;
-                        if (totalSize > 0) {
-                            final int percent = (int) ((downloaded * 100) / totalSize);
-                            mainHandler.post(new Runnable() {
-                                @Override
-                                public void run() {
-                                    if (progress.isShowing()) {
-                                        progress.setProgress(percent);
+                        while ((count = in.read(buffer)) != -1) {
+                            sha256.update(buffer, 0, count);
+                            out.write(buffer, 0, count);
+                            downloaded += count;
+                            if (totalSize > 0) {
+                                final int percent = (int) ((downloaded * 100) / totalSize);
+                                mainHandler.post(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        if (progress.isShowing()) {
+                                            progress.setProgress(percent);
+                                        }
                                     }
-                                }
-                            });
+                                });
+                            }
                         }
+                        out.flush();
                     }
-
-                    out.flush();
-                    out.close();
-                    in.close();
                     conn.disconnect();
+                    conn = null;
+
+                    String actualHash = bytesToHex(sha256.digest());
+                    if (!MessageDigest.isEqual(
+                            actualHash.getBytes(StandardCharsets.UTF_8),
+                            expectedHash.getBytes(StandardCharsets.UTF_8))) {
+                        if (outputFile.exists()) outputFile.delete();
+                        throw new SecurityException("Vérification d'intégrité SHA-256 échouée : fichier altéré ou corrompu.");
+                    }
 
                     final File finalApk = outputFile;
                     mainHandler.post(new Runnable() {
@@ -280,6 +366,9 @@ public class UpdateManager {
                     });
 
                 } catch (final Exception e) {
+                    if (conn != null) {
+                        try { conn.disconnect(); } catch (Throwable ignored) {}
+                    }
                     if (outputFile != null && outputFile.exists()) {
                         outputFile.delete();
                     }

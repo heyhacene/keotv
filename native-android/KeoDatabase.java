@@ -43,6 +43,11 @@ public class KeoDatabase extends SQLiteOpenHelper {
     public void onOpen(SQLiteDatabase db) {
         super.onOpen(db);
         if (!db.isReadOnly()) {
+            try {
+                db.execSQL("CREATE TABLE IF NOT EXISTS hidden_channels (channel_id TEXT PRIMARY KEY, hidden_at INTEGER)");
+            } catch (Throwable t) {
+                android.util.Log.e("KeoDatabase", "hidden_channels creation failed", t);
+            }
             ensureColumnsExist(db);
         }
     }
@@ -209,6 +214,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
             if (!keepPlaylist) {
                 db.execSQL("DELETE FROM playlists");
                 db.execSQL("DELETE FROM settings");
+                db.execSQL("DELETE FROM hidden_channels");
             }
             db.setTransactionSuccessful();
         } finally {
@@ -266,6 +272,9 @@ public class KeoDatabase extends SQLiteOpenHelper {
         public ChannelItem() {}
     }
 
+    // Exclut les chaînes masquées par l'utilisateur (table hidden_channels, conservée entre les synchronisations)
+    private static final String NOT_HIDDEN = " AND id NOT IN (SELECT channel_id FROM hidden_channels)";
+
     public static final String CHANNEL_COLUMNS = "id, name, num, group_id, group_name, stream_url, stream_type, logo, is_fav, resolution, is_separator, stream_id, tv_archive, tv_archive_duration, epg_channel_id, movie_cast, director, plot, genre, release_date, rating";
 
     public ChannelItem cursorToChannel(Cursor c) {
@@ -312,6 +321,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
         SQLiteDatabase db = getReadableDatabase();
         Cursor c = db.rawQuery("SELECT id, name, type, server_url, username, password, exp_date, last_sync_at FROM playlists LIMIT 1", null);
         PlaylistItem item = null;
+        String rawPass = null;
         if (c.moveToFirst()) {
             item = new PlaylistItem();
             item.id = c.getString(0);
@@ -319,11 +329,24 @@ public class KeoDatabase extends SQLiteOpenHelper {
             item.type = c.getString(2);
             item.serverUrl = c.getString(3);
             item.username = c.getString(4);
-            item.password = c.getString(5);
+            rawPass = c.getString(5);
+            item.password = SecureVault.decrypt(rawPass);
             item.expDate = c.getString(6);
             item.lastSyncAt = c.getString(7);
         }
         c.close();
+        if (item != null && rawPass != null && !rawPass.isEmpty() && !SecureVault.isEncrypted(rawPass)) {
+            try {
+                String enc = SecureVault.encrypt(rawPass);
+                if (SecureVault.isEncrypted(enc)) {
+                    ContentValues cv = new ContentValues();
+                    cv.put("password", enc);
+                    getWritableDatabase().update("playlists", cv, "id = ?", new String[]{item.id});
+                }
+            } catch (Exception e) {
+                android.util.Log.w("KeoDatabase", "Migration chiffrement mot de passe ignoree: " + e.getMessage());
+            }
+        }
         return item;
     }
 
@@ -335,7 +358,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
         cv.put("type", pl.type != null ? pl.type : "xtream");
         cv.put("server_url", pl.serverUrl);
         cv.put("username", pl.username);
-        cv.put("password", pl.password);
+        cv.put("password", SecureVault.encrypt(pl.password));
         cv.put("exp_date", pl.expDate);
         cv.put("last_sync_at", pl.lastSyncAt);
         db.insertWithOnConflict("playlists", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
@@ -619,7 +642,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
         Cursor c = null;
         try {
             c = db.rawQuery("SELECT " + CHANNEL_COLUMNS
-                    + " FROM channels WHERE group_id = ? AND tv_archive = 1 AND is_separator = 0 ORDER BY num ASC, name ASC", new String[]{groupId});
+                    + " FROM channels WHERE group_id = ? AND tv_archive = 1 AND is_separator = 0" + NOT_HIDDEN + " ORDER BY num ASC, name ASC", new String[]{groupId});
             while (c != null && c.moveToNext()) {
                 list.add(cursorToChannel(c));
             }
@@ -648,6 +671,14 @@ public class KeoDatabase extends SQLiteOpenHelper {
 
     // Channels queries
     public List<ChannelItem> getChannelsByGroup(String groupId) {
+        return getChannelsByGroupInternal(groupId, false);
+    }
+
+    public List<ChannelItem> getChannelsByGroupIncludeHidden(String groupId) {
+        return getChannelsByGroupInternal(groupId, true);
+    }
+
+    private List<ChannelItem> getChannelsByGroupInternal(String groupId, boolean includeHidden) {
         if ("grp_favs".equals(groupId)) {
             return getFavoriteChannels();
         }
@@ -655,9 +686,10 @@ public class KeoDatabase extends SQLiteOpenHelper {
         List<ChannelItem> list = new ArrayList<>();
         SQLiteDatabase db = getReadableDatabase();
         Cursor c = null;
+        String hiddenClause = includeHidden ? "" : NOT_HIDDEN;
         try {
             c = db.rawQuery("SELECT " + CHANNEL_COLUMNS
-                    + " FROM channels WHERE group_id = ? AND is_separator = 0 ORDER BY num ASC, name ASC", new String[]{groupId});
+                    + " FROM channels WHERE group_id = ? AND is_separator = 0" + hiddenClause + " ORDER BY num ASC, name ASC", new String[]{groupId});
             while (c != null && c.moveToNext()) {
                 list.add(cursorToChannel(c));
             }
@@ -686,7 +718,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
         Cursor c = null;
         try {
             c = db.rawQuery("SELECT " + CHANNEL_COLUMNS
-                    + " FROM channels WHERE is_fav = 1 AND is_separator = 0 ORDER BY name ASC", null);
+                    + " FROM channels WHERE is_fav = 1 AND is_separator = 0" + NOT_HIDDEN + " ORDER BY name ASC", null);
             while (c != null && c.moveToNext()) {
                 list.add(cursorToChannel(c));
             }
@@ -718,7 +750,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
         Cursor c = null;
         try {
             c = db.rawQuery("SELECT " + CHANNEL_COLUMNS
-                    + " FROM channels WHERE is_fav = 1 AND is_separator = 0 AND stream_type = ? ORDER BY name ASC", new String[]{typeFilter});
+                    + " FROM channels WHERE is_fav = 1 AND is_separator = 0 AND stream_type = ?" + NOT_HIDDEN + " ORDER BY name ASC", new String[]{typeFilter});
             while (c != null && c.moveToNext()) {
                 list.add(cursorToChannel(c));
             }
@@ -743,7 +775,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
 
     public int getFavoriteCount() {
         SQLiteDatabase db = getReadableDatabase();
-        Cursor c = db.rawQuery("SELECT COUNT(*) FROM channels WHERE is_fav = 1 AND is_separator = 0", null);
+        Cursor c = db.rawQuery("SELECT COUNT(*) FROM channels WHERE is_fav = 1 AND is_separator = 0" + NOT_HIDDEN, null);
         int cnt = 0;
         if (c.moveToFirst()) cnt = c.getInt(0);
         c.close();
@@ -755,7 +787,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
             return getFavoriteCount();
         }
         SQLiteDatabase db = getReadableDatabase();
-        Cursor c = db.rawQuery("SELECT COUNT(*) FROM channels WHERE is_fav = 1 AND is_separator = 0 AND stream_type = ?", new String[]{typeFilter});
+        Cursor c = db.rawQuery("SELECT COUNT(*) FROM channels WHERE is_fav = 1 AND is_separator = 0 AND stream_type = ?" + NOT_HIDDEN, new String[]{typeFilter});
         int cnt = 0;
         if (c.moveToFirst()) cnt = c.getInt(0);
         c.close();
@@ -781,6 +813,15 @@ public class KeoDatabase extends SQLiteOpenHelper {
 
     public int restoreFavorites(List<String> favIds) {
         if (favIds == null || favIds.isEmpty()) return 0;
+        // Persister pour réapplication après téléchargement si la table channels est encore vide
+        try {
+            org.json.JSONArray arr = new org.json.JSONArray();
+            for (String id : favIds) {
+                if (id != null && !id.isEmpty()) arr.put(id);
+            }
+            setSetting("cloud_pending_favorites", arr.toString());
+        } catch (Exception ignored) {}
+
         SQLiteDatabase db = getWritableDatabase();
         db.beginTransaction();
         int count = 0;
@@ -798,6 +839,154 @@ public class KeoDatabase extends SQLiteOpenHelper {
             db.endTransaction();
         }
         return count;
+    }
+
+    public List<String> getPendingFavoriteIds() {
+        List<String> list = new ArrayList<>();
+        try {
+            String raw = getSetting("cloud_pending_favorites", "");
+            if (raw != null && !raw.isEmpty()) {
+                org.json.JSONArray arr = new org.json.JSONArray(raw);
+                for (int i = 0; i < arr.length(); i++) {
+                    String id = arr.optString(i, "");
+                    if (!id.isEmpty()) list.add(id);
+                }
+            }
+        } catch (Exception ignored) {}
+        return list;
+    }
+
+    public List<String> getHiddenCategoryIds() {
+        List<String> list = new ArrayList<>();
+        SQLiteDatabase db = getReadableDatabase();
+        Cursor c = null;
+        try {
+            c = db.rawQuery("SELECT id FROM categories WHERE is_hidden = 1", null);
+            while (c != null && c.moveToNext()) {
+                String id = c.getString(0);
+                if (id != null && !id.isEmpty()) list.add(id);
+            }
+        } catch (Exception e) {
+            android.util.Log.e("KeoDatabase", "getHiddenCategoryIds error: " + e.getMessage());
+        } finally {
+            if (c != null) try { c.close(); } catch (Exception ignored) {}
+        }
+        return list;
+    }
+
+    public List<String> getPendingHiddenCategoryIds() {
+        List<String> list = new ArrayList<>();
+        try {
+            String raw = getSetting("cloud_pending_hidden_groups", "");
+            if (raw != null && !raw.isEmpty()) {
+                org.json.JSONArray arr = new org.json.JSONArray(raw);
+                for (int i = 0; i < arr.length(); i++) {
+                    String id = arr.optString(i, "");
+                    if (!id.isEmpty()) list.add(id);
+                }
+            }
+        } catch (Exception ignored) {}
+        return list;
+    }
+
+    public void restoreHiddenCategories(List<String> catIds) {
+        if (catIds == null || catIds.isEmpty()) return;
+        try {
+            org.json.JSONArray arr = new org.json.JSONArray();
+            for (String id : catIds) {
+                if (id != null && !id.isEmpty()) arr.put(id);
+            }
+            setSetting("cloud_pending_hidden_groups", arr.toString());
+        } catch (Exception ignored) {}
+
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            SQLiteStatement stmt = db.compileStatement("UPDATE categories SET is_hidden = 1 WHERE id = ?");
+            for (String id : catIds) {
+                if (id == null || id.isEmpty()) continue;
+                stmt.bindString(1, id);
+                stmt.executeUpdateDelete();
+            }
+            db.setTransactionSuccessful();
+        } catch (Exception e) {
+            android.util.Log.e("KeoDatabase", "restoreHiddenCategories error: " + e.getMessage());
+        } finally {
+            db.endTransaction();
+        }
+    }
+
+    public void restoreHiddenChannels(List<String> chIds) {
+        if (chIds == null || chIds.isEmpty()) return;
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        long now = System.currentTimeMillis();
+        try {
+            SQLiteStatement stmt = db.compileStatement("INSERT OR IGNORE INTO hidden_channels (channel_id, hidden_at) VALUES (?, ?)");
+            for (String id : chIds) {
+                if (id == null || id.isEmpty()) continue;
+                stmt.bindString(1, id);
+                stmt.bindLong(2, now);
+                stmt.executeInsert();
+            }
+            db.setTransactionSuccessful();
+        } catch (Exception e) {
+            android.util.Log.e("KeoDatabase", "restoreHiddenChannels error: " + e.getMessage());
+        } finally {
+            db.endTransaction();
+        }
+    }
+
+    public void applyPendingCloudState() {
+        try {
+            String pendingFavRaw = getSetting("cloud_pending_favorites", "");
+            if (pendingFavRaw != null && !pendingFavRaw.isEmpty() && getChannelCount(null) > 0) {
+                List<String> favIds = getPendingFavoriteIds();
+                if (!favIds.isEmpty()) {
+                    SQLiteDatabase db = getWritableDatabase();
+                    db.beginTransaction();
+                    try {
+                        SQLiteStatement stmt = db.compileStatement("UPDATE channels SET is_fav = 1 WHERE id = ?");
+                        for (String id : favIds) {
+                            if (id == null || id.isEmpty()) continue;
+                            stmt.bindString(1, id);
+                            stmt.executeUpdateDelete();
+                        }
+                        db.setTransactionSuccessful();
+                    } finally {
+                        db.endTransaction();
+                    }
+                }
+                setSetting("cloud_pending_favorites", "");
+            }
+        } catch (Exception e) {
+            android.util.Log.e("KeoDatabase", "applyPendingCloudState favs error: " + e.getMessage());
+        }
+
+        try {
+            String pendingCatRaw = getSetting("cloud_pending_hidden_groups", "");
+            if (pendingCatRaw != null && !pendingCatRaw.isEmpty() && getCategoryCount(null) > 0) {
+                List<String> catIds = getPendingHiddenCategoryIds();
+                if (!catIds.isEmpty()) {
+                    SQLiteDatabase db = getWritableDatabase();
+                    db.beginTransaction();
+                    try {
+                        SQLiteStatement stmt = db.compileStatement("UPDATE categories SET is_hidden = 1 WHERE id = ?");
+                        for (String id : catIds) {
+                            if (id == null || id.isEmpty()) continue;
+                            stmt.bindString(1, id);
+                            stmt.executeUpdateDelete();
+                        }
+                        db.setTransactionSuccessful();
+                    } finally {
+                        db.endTransaction();
+                    }
+                }
+                setSetting("cloud_pending_hidden_groups", "");
+            }
+        } catch (Exception e) {
+            android.util.Log.e("KeoDatabase", "applyPendingCloudState cats error: " + e.getMessage());
+        }
     }
 
     private static final java.util.regex.Pattern PAT_LEAD_PIPES = java.util.regex.Pattern.compile("^(\\|[^|]{1,18})+\\|\\s*");
@@ -1641,6 +1830,22 @@ public class KeoDatabase extends SQLiteOpenHelper {
     }
 
     public List<ChannelItem> searchChannels(String query, String streamType) {
+        List<ChannelItem> res = searchChannelsRaw(query, streamType);
+        try {
+            Set<String> hidden = getHiddenChannelIds();
+            if (res != null && !hidden.isEmpty()) {
+                List<ChannelItem> filtered = new ArrayList<>(res.size());
+                for (ChannelItem ch : res) {
+                    if (ch == null || ch.id == null || !hidden.contains(ch.id)) filtered.add(ch);
+                }
+                return filtered;
+            }
+        } catch (Throwable ignored) {
+        }
+        return res;
+    }
+
+    private List<ChannelItem> searchChannelsRaw(String query, String streamType) {
         List<ChannelItem> list = new ArrayList<>();
         if (query == null) return list;
         String trimmed = query.replace('\u00A0', ' ').trim();
@@ -2471,7 +2676,87 @@ public class KeoDatabase extends SQLiteOpenHelper {
     // Category count update
     public void updateCategoryCounts() {
         SQLiteDatabase db = getWritableDatabase();
-        db.execSQL("UPDATE categories SET count = (SELECT COUNT(*) FROM channels WHERE channels.group_id = categories.id AND channels.is_separator = 0)");
+        try {
+            db.execSQL("UPDATE categories SET count = (SELECT COUNT(*) FROM channels WHERE channels.group_id = categories.id AND channels.is_separator = 0 AND channels.id NOT IN (SELECT channel_id FROM hidden_channels))");
+        } catch (Throwable t) {
+            db.execSQL("UPDATE categories SET count = (SELECT COUNT(*) FROM channels WHERE channels.group_id = categories.id AND channels.is_separator = 0)");
+        }
+    }
+
+    // ===== Chaînes masquées =====
+    private void refreshCategoryCount(SQLiteDatabase db, String groupId) {
+        if (groupId == null) return;
+        db.execSQL("UPDATE categories SET count = (SELECT COUNT(*) FROM channels WHERE channels.group_id = categories.id AND channels.is_separator = 0 AND channels.id NOT IN (SELECT channel_id FROM hidden_channels)) WHERE id = ?", new Object[]{groupId});
+    }
+
+    public void hideChannel(String channelId, String groupId) {
+        if (channelId == null) return;
+        SQLiteDatabase db = getWritableDatabase();
+        db.execSQL("INSERT OR REPLACE INTO hidden_channels (channel_id, hidden_at) VALUES (?, ?)", new Object[]{channelId, System.currentTimeMillis()});
+        refreshCategoryCount(db, groupId);
+    }
+
+    public void unhideChannel(String channelId) {
+        if (channelId == null) return;
+        SQLiteDatabase db = getWritableDatabase();
+        String groupId = null;
+        Cursor gc = null;
+        try {
+            gc = db.rawQuery("SELECT group_id FROM channels WHERE id = ?", new String[]{channelId});
+            if (gc.moveToFirst()) groupId = gc.getString(0);
+        } finally {
+            if (gc != null) gc.close();
+        }
+        db.execSQL("DELETE FROM hidden_channels WHERE channel_id = ?", new Object[]{channelId});
+        refreshCategoryCount(db, groupId);
+    }
+
+    public void unhideAllChannels() {
+        SQLiteDatabase db = getWritableDatabase();
+        db.execSQL("DELETE FROM hidden_channels");
+        updateCategoryCounts();
+    }
+
+    public int getHiddenChannelCount() {
+        SQLiteDatabase db = getReadableDatabase();
+        Cursor c = null;
+        try {
+            c = db.rawQuery("SELECT COUNT(*) FROM hidden_channels", null);
+            return c.moveToFirst() ? c.getInt(0) : 0;
+        } catch (Throwable t) {
+            return 0;
+        } finally {
+            if (c != null) c.close();
+        }
+    }
+
+    public Set<String> getHiddenChannelIds() {
+        Set<String> ids = new HashSet<>();
+        SQLiteDatabase db = getReadableDatabase();
+        Cursor c = null;
+        try {
+            c = db.rawQuery("SELECT channel_id FROM hidden_channels", null);
+            while (c.moveToNext()) ids.add(c.getString(0));
+        } catch (Throwable ignored) {
+        } finally {
+            if (c != null) c.close();
+        }
+        return ids;
+    }
+
+    // Retourne {id, nom, bouquet} pour chaque chaîne masquée (nom/bouquet vides si la chaîne n'est plus dans la playlist)
+    public List<String[]> getHiddenChannels() {
+        List<String[]> out = new ArrayList<>();
+        SQLiteDatabase db = getReadableDatabase();
+        Cursor c = null;
+        try {
+            c = db.rawQuery("SELECT h.channel_id, c.name, c.group_name FROM hidden_channels h LEFT JOIN channels c ON c.id = h.channel_id ORDER BY c.name COLLATE NOCASE ASC", null);
+            while (c.moveToNext()) out.add(new String[]{c.getString(0), c.getString(1), c.getString(2)});
+        } catch (Throwable ignored) {
+        } finally {
+            if (c != null) c.close();
+        }
+        return out;
     }
 
     // Counts

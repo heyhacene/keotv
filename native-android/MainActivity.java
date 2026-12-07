@@ -4965,8 +4965,8 @@ public class MainActivity extends AppCompatActivity {
             prefs.edit()
                     .putString("cloud_username", cleanEmail)
                     .putString("cloud_user_id", userId)
-                    .putString("cloud_access_token", accessToken)
-                    .putString("cloud_refresh_token", refreshToken)
+                    .putString("cloud_access_token", SecureVault.encrypt(accessToken))
+                    .putString("cloud_refresh_token", SecureVault.encrypt(refreshToken))
                     .putLong("cloud_token_expires_at", System.currentTimeMillis() + (expiresIn * 1000L))
                     .remove("cloud_password")
                     .apply();
@@ -4980,10 +4980,22 @@ public class MainActivity extends AppCompatActivity {
     // Returns { accessToken, userId } or null if not logged in / refresh failed
     private String[] ensureValidSupabaseSession(boolean forceRefresh) {
         SharedPreferences prefs = getSharedPreferences("keotv_prefs", MODE_PRIVATE);
-        String accessToken = prefs.getString("cloud_access_token", "");
-        String refreshToken = prefs.getString("cloud_refresh_token", "");
+        String rawAccess = prefs.getString("cloud_access_token", "");
+        String rawRefresh = prefs.getString("cloud_refresh_token", "");
+        String accessToken = SecureVault.decrypt(rawAccess);
+        String refreshToken = SecureVault.decrypt(rawRefresh);
         String userId = prefs.getString("cloud_user_id", "");
         long expiresAt = prefs.getLong("cloud_token_expires_at", 0L);
+
+        // Migration transparente des jetons déjà stockés en clair vers le coffre matériel
+        boolean needsAccessMigrate = !rawAccess.isEmpty() && !SecureVault.isEncrypted(rawAccess);
+        boolean needsRefreshMigrate = !rawRefresh.isEmpty() && !SecureVault.isEncrypted(rawRefresh);
+        if (needsAccessMigrate || needsRefreshMigrate) {
+            SharedPreferences.Editor migEd = prefs.edit();
+            if (needsAccessMigrate) migEd.putString("cloud_access_token", SecureVault.encrypt(accessToken));
+            if (needsRefreshMigrate) migEd.putString("cloud_refresh_token", SecureVault.encrypt(refreshToken));
+            migEd.apply();
+        }
 
         if (!forceRefresh && !accessToken.isEmpty() && !userId.isEmpty()
                 && System.currentTimeMillis() < (expiresAt - 60000L)) {
@@ -5032,8 +5044,8 @@ public class MainActivity extends AppCompatActivity {
 
             prefs.edit()
                     .putString("cloud_user_id", newUid)
-                    .putString("cloud_access_token", newAccess)
-                    .putString("cloud_refresh_token", newRefresh)
+                    .putString("cloud_access_token", SecureVault.encrypt(newAccess))
+                    .putString("cloud_refresh_token", SecureVault.encrypt(newRefresh))
                     .putLong("cloud_token_expires_at", System.currentTimeMillis() + (expiresIn * 1000L))
                     .remove("cloud_password")
                     .apply();
@@ -7005,6 +7017,36 @@ public class MainActivity extends AppCompatActivity {
         return btn;
     }
 
+    private long getParentalLockoutRemainingSec() {
+        SharedPreferences prefs = getSharedPreferences("keotv_prefs", MODE_PRIVATE);
+        long until = prefs.getLong("parental_lockout_until", 0L);
+        long diff = until - System.currentTimeMillis();
+        return diff > 0 ? ((diff + 999L) / 1000L) : 0L;
+    }
+
+    private String recordParentalFailure() {
+        SharedPreferences prefs = getSharedPreferences("keotv_prefs", MODE_PRIVATE);
+        int fails = prefs.getInt("parental_failed_attempts", 0) + 1;
+        SharedPreferences.Editor ed = prefs.edit().putInt("parental_failed_attempts", fails);
+        if (fails >= 5) {
+            int power = Math.min(fails - 5, 4);
+            long lockSec = 30L * (1L << power); // 30s, 60s, 120s, 240s, max 480s
+            ed.putLong("parental_lockout_until", System.currentTimeMillis() + (lockSec * 1000L));
+            ed.apply();
+            return "Trop d'essais incorrects. Réessayez dans " + lockSec + " secondes.";
+        }
+        ed.apply();
+        int left = 5 - fails;
+        return "Code PIN incorrect (" + left + " essai" + (left > 1 ? "s" : "") + " restant" + (left > 1 ? "s" : "") + ").";
+    }
+
+    private void resetParentalFailures() {
+        getSharedPreferences("keotv_prefs", MODE_PRIVATE).edit()
+                .putInt("parental_failed_attempts", 0)
+                .putLong("parental_lockout_until", 0L)
+                .apply();
+    }
+
     private void showParentalControlDialog() {
         showParentalControlDialog(-1);
     }
@@ -7012,23 +7054,83 @@ public class MainActivity extends AppCompatActivity {
     private void showParentalControlDialog(final int returnToSettingsIndex) {
         if (isFinishing() || isDestroyed()) return;
         final FocusSnapshot snap = returnToSettingsIndex < 0 ? captureCurrentFocusSnapshot() : null;
-        final String savedPin = db.getSetting("parental_pin", "0000");
+        final String savedPin = db.getSetting("parental_pin", "");
         final boolean isLocked = "true".equals(db.getSetting("parental_locked", "false"));
         final boolean[] openingPinDialog = new boolean[]{false};
+
+        if (savedPin.isEmpty()) {
+            // Première configuration : obliger à définir un PIN personnel (jamais 0000)
+            LinearLayout setupLayout = new LinearLayout(this);
+            setupLayout.setOrientation(LinearLayout.VERTICAL);
+            setupLayout.setPadding(32, 24, 32, 24);
+
+            TextView tvSetupInfo = new TextView(this);
+            tvSetupInfo.setText("Choisissez votre code PIN parental personnel (4 à 8 chiffres, autre que 0000) pour verrouiller les bouquets adultes :");
+            tvSetupInfo.setTextColor(0xFFCBD5E1);
+            tvSetupInfo.setTextSize(12);
+            tvSetupInfo.setPadding(0, 0, 0, 16);
+            setupLayout.addView(tvSetupInfo);
+
+            final EditText etPin1 = new EditText(this);
+            etPin1.setHint("Nouveau code PIN (4 à 8 chiffres)");
+            etPin1.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+            setupLayout.addView(etPin1);
+
+            final EditText etPin2 = new EditText(this);
+            etPin2.setHint("Confirmer le code PIN");
+            etPin2.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+            setupLayout.addView(etPin2);
+
+            AlertDialog setupDialog = new AlertDialog.Builder(this)
+                    .setTitle("🛡️ Configurer le Code PIN Parental")
+                    .setView(setupLayout)
+                    .setPositiveButton("Enregistrer & Verrouiller", (d, w) -> {
+                        String p1 = etPin1.getText().toString().trim();
+                        String p2 = etPin2.getText().toString().trim();
+                        if (p1.length() < 4 || p1.length() > 8 || !p1.matches("\\d+")) {
+                            Toast.makeText(this, "Le code PIN doit contenir entre 4 et 8 chiffres.", Toast.LENGTH_LONG).show();
+                            return;
+                        }
+                        if ("0000".equals(p1)) {
+                            Toast.makeText(this, "Par sécurité, 0000 n'est pas autorisé.", Toast.LENGTH_LONG).show();
+                            return;
+                        }
+                        if (!p1.equals(p2)) {
+                            Toast.makeText(this, "Les deux codes PIN ne correspondent pas.", Toast.LENGTH_LONG).show();
+                            return;
+                        }
+                        db.setSetting("parental_pin", SecureVault.hashPin(p1));
+                        db.setSetting("parental_locked", "true");
+                        resetParentalFailures();
+                        Toast.makeText(this, "Code PIN enregistré et bouquets adultes verrouillés.", Toast.LENGTH_SHORT).show();
+                        loadLocalData();
+                    })
+                    .setNegativeButton("Annuler", null)
+                    .create();
+            setupDialog.setOnDismissListener(d -> {
+                if (returnToSettingsIndex >= 0) {
+                    showSettingsDialog(returnToSettingsIndex);
+                } else if (snap != null) {
+                    restoreFocusSnapshot(snap);
+                }
+            });
+            setupDialog.show();
+            return;
+        }
 
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setPadding(32, 24, 32, 24);
 
         TextView tvInfo = new TextView(this);
-        tvInfo.setText("Statut actuel : " + (isLocked ? "🔒 BOUQUETS ADULTES VERROUILLÉS" : "🔓 DÉVERROUILLÉ") + "\n\nEntrez le code PIN parental à 4 chiffres (défaut: 0000) :");
+        tvInfo.setText("Statut actuel : " + (isLocked ? "🔒 BOUQUETS ADULTES VERROUILLÉS" : "🔓 DÉVERROUILLÉ") + "\n\nEntrez votre code PIN parental :");
         tvInfo.setTextColor(0xFFCBD5E1);
         tvInfo.setTextSize(12);
         tvInfo.setPadding(0, 0, 0, 16);
         layout.addView(tvInfo);
 
         final EditText etPin = new EditText(this);
-        etPin.setHint("Code PIN (4 chiffres)");
+        etPin.setHint("Code PIN");
         etPin.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
         layout.addView(etPin);
 
@@ -7036,14 +7138,23 @@ public class MainActivity extends AppCompatActivity {
                 .setTitle("🛡️ Contrôle Parental")
                 .setView(layout)
                 .setPositiveButton(isLocked ? "Déverrouiller" : "Verrouiller", (d, w) -> {
+                    long remainSec = getParentalLockoutRemainingSec();
+                    if (remainSec > 0) {
+                        Toast.makeText(this, "Accès bloqué temporairement. Réessayez dans " + remainSec + " s.", Toast.LENGTH_LONG).show();
+                        return;
+                    }
                     String entered = etPin.getText().toString().trim();
-                    if (entered.equals(savedPin)) {
+                    if (SecureVault.verifyPin(entered, savedPin)) {
+                        resetParentalFailures();
+                        if (!SecureVault.isHashedPin(savedPin)) {
+                            db.setSetting("parental_pin", SecureVault.hashPin(entered));
+                        }
                         boolean newLocked = !isLocked;
                         db.setSetting("parental_locked", String.valueOf(newLocked));
                         Toast.makeText(this, newLocked ? "Bouquets adultes verrouillés" : "Bouquets adultes déverrouillés", Toast.LENGTH_SHORT).show();
                         loadLocalData();
                     } else {
-                        Toast.makeText(this, "Code PIN incorrect !", Toast.LENGTH_LONG).show();
+                        Toast.makeText(this, recordParentalFailure(), Toast.LENGTH_LONG).show();
                     }
                 })
                 .setNeutralButton("Changer le PIN", (d, w) -> {
@@ -7069,7 +7180,11 @@ public class MainActivity extends AppCompatActivity {
 
     private void showChangePinDialog(final int returnToSettingsIndex) {
         if (isFinishing() || isDestroyed()) return;
-        final String savedPin = db.getSetting("parental_pin", "0000");
+        final String savedPin = db.getSetting("parental_pin", "");
+        if (savedPin.isEmpty()) {
+            showParentalControlDialog(returnToSettingsIndex);
+            return;
+        }
 
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
@@ -7081,25 +7196,45 @@ public class MainActivity extends AppCompatActivity {
         layout.addView(etOld);
 
         final EditText etNew = new EditText(this);
-        etNew.setHint("Nouveau code PIN (4 chiffres)");
+        etNew.setHint("Nouveau code PIN (4 à 8 chiffres)");
         etNew.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
         layout.addView(etNew);
+
+        final EditText etConfirm = new EditText(this);
+        etConfirm.setHint("Confirmer le nouveau code PIN");
+        etConfirm.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        layout.addView(etConfirm);
 
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("Modifier le Code PIN Parental")
                 .setView(layout)
                 .setPositiveButton("Enregistrer", (d, w) -> {
+                    long remainSec = getParentalLockoutRemainingSec();
+                    if (remainSec > 0) {
+                        Toast.makeText(this, "Accès bloqué temporairement. Réessayez dans " + remainSec + " s.", Toast.LENGTH_LONG).show();
+                        return;
+                    }
                     String oldP = etOld.getText().toString().trim();
                     String newP = etNew.getText().toString().trim();
-                    if (!oldP.equals(savedPin)) {
-                        Toast.makeText(this, "Ancien PIN incorrect", Toast.LENGTH_SHORT).show();
+                    String confP = etConfirm.getText().toString().trim();
+                    if (!SecureVault.verifyPin(oldP, savedPin)) {
+                        Toast.makeText(this, recordParentalFailure(), Toast.LENGTH_LONG).show();
                         return;
                     }
-                    if (newP.length() < 4) {
-                        Toast.makeText(this, "Le PIN doit contenir 4 chiffres", Toast.LENGTH_SHORT).show();
+                    if (newP.length() < 4 || newP.length() > 8 || !newP.matches("\\d+")) {
+                        Toast.makeText(this, "Le nouveau PIN doit contenir 4 à 8 chiffres.", Toast.LENGTH_SHORT).show();
                         return;
                     }
-                    db.setSetting("parental_pin", newP);
+                    if ("0000".equals(newP)) {
+                        Toast.makeText(this, "Par sécurité, 0000 n'est pas autorisé.", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    if (!newP.equals(confP)) {
+                        Toast.makeText(this, "La confirmation ne correspond pas.", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    resetParentalFailures();
+                    db.setSetting("parental_pin", SecureVault.hashPin(newP));
                     Toast.makeText(this, "Code PIN mis à jour avec succès !", Toast.LENGTH_LONG).show();
                 })
                 .setNegativeButton("Annuler", null)

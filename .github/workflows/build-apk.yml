@@ -99,6 +99,9 @@ jobs:
           echo "🛡️ Validation de l'APK signé cryptographiquement :"
           $APKSIGNER verify --verbose ../KeoTV.apk
           cp ../KeoTV.apk "../KeoTV-Build-${{ github.run_number }}.apk"
+          (cd .. && sha256sum "KeoTV.apk" > "KeoTV.apk.sha256" && sha256sum "KeoTV-Build-${{ github.run_number }}.apk" > "KeoTV-Build-${{ github.run_number }}.apk.sha256")
+          echo "🔐 Empreinte SHA-256 de l'APK :"
+          cat "../KeoTV-Build-${{ github.run_number }}.apk.sha256"
           rm -f "$KEYSTORE_PATH"
 
       - name: Affichage des logs d'erreur de compilation
@@ -126,7 +129,9 @@ jobs:
           name: keotv-android-apk
           path: |
             KeoTV.apk
+            KeoTV.apk.sha256
             KeoTV-Build-${{ github.run_number }}.apk
+            KeoTV-Build-${{ github.run_number }}.apk.sha256
           retention-days: 30
 
       - name: Publication automatique sur GitHub Releases
@@ -146,7 +151,9 @@ jobs:
             - **Lecteur AndroidX Media3 (ExoPlayer)** : Décodage matériel direct, zapping ultra-rapide.
           files: |
             KeoTV.apk
+            KeoTV.apk.sha256
             KeoTV-Build-${{ github.run_number }}.apk
+            KeoTV-Build-${{ github.run_number }}.apk.sha256
           make_latest: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
