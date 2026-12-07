@@ -18,8 +18,6 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.security.SecureRandom;
-import java.security.cert.X509Certificate;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -31,36 +29,17 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.zip.GZIPInputStream;
 
-import javax.net.ssl.HttpsURLConnection;
-import javax.net.ssl.SSLContext;
-import javax.net.ssl.TrustManager;
-import javax.net.ssl.X509TrustManager;
 
 public class XtreamClient {
 
     private static final String TAG = "XtreamClient";
+    /** Préfixe d'une erreur de synchro causée par un certificat HTTPS invalide : "TLS_CERT::hôte::message". */
+    public static final String TLS_ERROR_PREFIX = "TLS_CERT::";
     private static final int CATALOG_READ_TIMEOUT_MS = 90000; // gros catalogues (films, séries)
     private static final String USER_AGENT = "IPTVSmartersPro/3.1.5 (Linux; Android 12)";
     private static final ExecutorService TIMELINE_EXECUTOR = Executors.newFixedThreadPool(2);
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-
-    static {
-        // Trust all SSL certificates for IPTV endpoints (handles self-signed / expired IPTV provider certs)
-        try {
-            TrustManager[] trustAllCerts = new TrustManager[]{
-                    new X509TrustManager() {
-                        public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
-                        public void checkClientTrusted(X509Certificate[] certs, String authType) {}
-                        public void checkServerTrusted(X509Certificate[] certs, String authType) {}
-                    }
-            };
-            SSLContext sc = SSLContext.getInstance("TLS");
-            sc.init(null, trustAllCerts, new SecureRandom());
-            HttpsURLConnection.setDefaultSSLSocketFactory(sc.getSocketFactory());
-            HttpsURLConnection.setDefaultHostnameVerifier((hostname, session) -> true);
-        } catch (Exception ignored) {}
-    }
 
     public interface SyncCallback {
         void onProgress(String message);
@@ -465,6 +444,10 @@ public class XtreamClient {
                         @Override
                         public void run() {
                             String err = e.getMessage() != null ? e.getMessage() : e.toString();
+                            if (TlsTrust.isCertificateProblem(e)) {
+                                String certHost = TlsTrust.hostOf(serverUrl);
+                                if (certHost != null) err = TLS_ERROR_PREFIX + certHost + "::" + err;
+                            }
                             callback.onError(err);
                         }
                     });

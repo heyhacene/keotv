@@ -250,6 +250,7 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        TlsTrust.init(getApplicationContext());
 
         if (savedInstanceState != null) {
             String savedType = savedInstanceState.getString("saved_current_type");
@@ -4821,6 +4822,10 @@ public class MainActivity extends AppCompatActivity {
                     tvStatusBadge.setBackgroundColor(0xFF4C0519);
 
                     if (isFinishing() || isDestroyed()) return;
+                    if (error != null && error.startsWith(XtreamClient.TLS_ERROR_PREFIX)) {
+                        showTlsTrustDialog(error);
+                        return;
+                    }
                     new AlertDialog.Builder(MainActivity.this)
                             .setTitle("⚠️ Erreur de synchronisation IPTV")
                             .setMessage("Impossible de synchroniser avec le serveur IPTV :\n\n" + error + "\n\n💡 Vérifiez votre connexion internet ou vos identifiants.")
@@ -4830,6 +4835,28 @@ public class MainActivity extends AppCompatActivity {
                 });
             }
         });
+    }
+
+    // Certificat HTTPS invalide : l'utilisateur peut approuver CE serveur uniquement (jamais tous les serveurs)
+    private void showTlsTrustDialog(String taggedError) {
+        if (isFinishing() || isDestroyed()) return;
+        String rest = taggedError.substring(XtreamClient.TLS_ERROR_PREFIX.length());
+        int sep = rest.indexOf("::");
+        final String host = sep > 0 ? rest.substring(0, sep) : rest;
+        String detail = sep > 0 ? rest.substring(sep + 2) : "";
+        new AlertDialog.Builder(this)
+                .setTitle("🔒 Certificat de sécurité non reconnu")
+                .setMessage("Le serveur « " + host + " » présente un certificat HTTPS invalide, expiré ou auto-signé.\n\n"
+                        + "Si vous faites confiance à votre fournisseur IPTV, vous pouvez autoriser ce serveur uniquement. "
+                        + "Sur un réseau non sûr (Wi-Fi public), quelqu'un pourrait alors intercepter vos identifiants IPTV."
+                        + (detail.isEmpty() ? "" : "\n\nDétail technique : " + detail))
+                .setPositiveButton("Faire confiance à ce serveur", (d, w) -> {
+                    TlsTrust.trust(MainActivity.this, host);
+                    Toast.makeText(MainActivity.this, "Serveur approuvé : " + host, Toast.LENGTH_SHORT).show();
+                    triggerSync();
+                })
+                .setNegativeButton("Annuler", null)
+                .show();
     }
 
     private void updateHeaderPlaylistInfo(KeoDatabase.PlaylistItem pl) {
@@ -7309,6 +7336,7 @@ public class MainActivity extends AppCompatActivity {
                         try {
                             db.purgeCache(false);
                             getSharedPreferences("keotv_prefs", MODE_PRIVATE).edit().clear().apply();
+                            TlsTrust.clear(MainActivity.this);
                             activeChannel = null;
                             selectedCategory = null;
                             loadLocalData();
@@ -7344,6 +7372,23 @@ public class MainActivity extends AppCompatActivity {
             etUrl.setHint("URL du serveur (ex: http://domaine.xyz:8080)");
             etUrl.setText(pl != null ? pl.serverUrl : "");
             layout.addView(etUrl);
+
+            final TextView tvHttpWarn = new TextView(this);
+            tvHttpWarn.setText("⚠️ Connexion non chiffrée (http) : votre identifiant et votre mot de passe circulent en clair sur le réseau. Utilisez https si votre fournisseur le propose.");
+            tvHttpWarn.setTextColor(0xFFFBBF24);
+            tvHttpWarn.setTextSize(11);
+            tvHttpWarn.setPadding(0, 4, 0, 8);
+            layout.addView(tvHttpWarn);
+            final Runnable updateHttpWarn = () -> {
+                String u = etUrl.getText().toString().trim().toLowerCase(Locale.ROOT);
+                tvHttpWarn.setVisibility(!u.isEmpty() && !u.startsWith("https://") ? View.VISIBLE : View.GONE);
+            };
+            updateHttpWarn.run();
+            etUrl.addTextChangedListener(new TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+                @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+                @Override public void afterTextChanged(Editable s) { updateHttpWarn.run(); }
+            });
 
             final EditText etUser = new EditText(this);
             etUser.setHint("Identifiant Xtream");

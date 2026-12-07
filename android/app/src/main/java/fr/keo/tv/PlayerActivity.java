@@ -411,6 +411,7 @@ public class PlayerActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        TlsTrust.init(getApplicationContext());
         isPlayerActivityActive = true;
         try {
             // Durée d'affichage des informations (réglable dans Paramètres > Lecteur vidéo) ; 0 = toujours affichées
@@ -1271,6 +1272,11 @@ public class PlayerActivity extends AppCompatActivity {
         player = new ExoPlayer.Builder(this)
                 .setLoadControl(loadControl)
                 .setMediaSourceFactory(mediaSourceFactory)
+                .setAudioAttributes(new androidx.media3.common.AudioAttributes.Builder()
+                        .setUsage(C.USAGE_MEDIA)
+                        .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                        .build(), true)
+                .setHandleAudioBecomingNoisy(true)
                 .setWakeMode(C.WAKE_MODE_NETWORK)
                 .build();
         playerView.setPlayer(player);
