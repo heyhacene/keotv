@@ -66,7 +66,7 @@ public class CloudAndUpdateTest {
         assertTrue(hidden.contains("grp_2"));
         assertTrue(MainActivity.parseIdListFromJson(profile, "missing").isEmpty());
 
-        Set<String> mergedOnNewDevice = MainActivity.mergeCloudAndLocalIds(
+        Set<String> mergedOnNewDevice = CloudSyncManager.mergeCloudAndLocalIds(
                 Collections.emptyList(),
                 Collections.singletonList("ch_pending"),
                 favs
@@ -75,5 +75,19 @@ public class CloudAndUpdateTest {
         assertTrue(mergedOnNewDevice.contains("ch_1"));
         assertTrue(mergedOnNewDevice.contains("ch_2"));
         assertTrue(mergedOnNewDevice.contains("ch_pending"));
+        assertEquals(mergedOnNewDevice, MainActivity.mergeCloudAndLocalIds(
+                Collections.emptyList(), Collections.singletonList("ch_pending"), favs));
+    }
+
+    @Test
+    public void cloudSyncManagerExtractsReadableErrors() {
+        assertEquals("Invalid login credentials", CloudSyncManager.extractSupabaseError(
+                "{\"error\":\"invalid_grant\",\"error_description\":\"Invalid login credentials\"}", 400));
+        assertEquals("User already registered", CloudSyncManager.extractSupabaseError(
+                "{\"msg\":\"User already registered\"}", 422));
+        assertEquals("Permission denied", CloudSyncManager.extractSupabaseError(
+                "{\"message\":\"Permission denied\"}", 403));
+        assertEquals("Erreur HTTP 500", CloudSyncManager.extractSupabaseError("", 500));
+        assertEquals("raw error", CloudSyncManager.extractSupabaseError("raw error", 502));
     }
 }

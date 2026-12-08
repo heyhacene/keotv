@@ -26,6 +26,7 @@
                 android:layout_width="110dp"
                 android:layout_height="160dp"
                 android:scaleType="centerCrop"
+                android:contentDescription="@string/desc_series_cover"
                 android:background="#1E293B"
                 android:layout_marginEnd="12dp" />
 

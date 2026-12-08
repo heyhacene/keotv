@@ -20,6 +20,7 @@
             android:layout_width="100dp"
             android:layout_height="150dp"
             android:scaleType="fitCenter"
+            android:contentDescription="@string/desc_series_cover"
             android:background="#0B1120"
             android:layout_marginEnd="14dp" />
 

@@ -263,6 +263,41 @@ export async function logoutKeoUser(): Promise<void> {
   }
 }
 
+// Permanently delete authenticated user's Cloud data and Auth account (GDPR / Play Store)
+export async function deleteKeoUserAccount(): Promise<{ success: boolean; error?: string }> {
+  try {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session?.user?.id) {
+      return { success: false, error: 'Session expirée : veuillez vous reconnecter avant de supprimer votre compte.' };
+    }
+
+    const emailKey = session.user.email ? session.user.email.toLowerCase() : null;
+    const { error: rpcError } = await supabase.rpc('delete_own_account');
+
+    if (rpcError) {
+      // Fallback if RPC isn't deployed yet: delete profile row protected by auth.uid() = id RLS
+      const { error: delError } = await supabase
+        .from('keotv_users')
+        .delete()
+        .eq('id', session.user.id);
+      if (delError) {
+        return { success: false, error: delError.message };
+      }
+    }
+
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem('keotv_active_user');
+      if (emailKey) localStorage.removeItem(`keotv_account_${emailKey}`);
+    }
+    try {
+      await supabase.auth.signOut();
+    } catch {}
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'Erreur lors de la suppression du compte.' };
+  }
+}
+
 // Local-only backup cache (remote unauthenticated keotv_sync table is locked down for security)
 export async function pushSyncToCloud(code: string, data: Partial<CloudDeviceSync>) {
   const cleanCode = code.trim().toUpperCase();

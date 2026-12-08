@@ -4,4 +4,12 @@
     <string name="title_activity_main">KeoTV</string>
     <string name="package_name">fr.keo.tv</string>
     <string name="custom_url_scheme">fr.keo.tv</string>
+
+    <!-- Accessibilité / TalkBack -->
+    <string name="desc_movie_poster">Affiche du film</string>
+    <string name="desc_series_cover">Jaquette de la série</string>
+    <string name="desc_channel_logo">Logo de la chaîne</string>
+    <string name="desc_vod_poster">Jaquette du programme</string>
+    <string name="desc_live_channel_logo">Logo de la chaîne sélectionnée</string>
+    <string name="desc_vod_hero_poster">Affiche du programme sélectionné</string>
 </resources>

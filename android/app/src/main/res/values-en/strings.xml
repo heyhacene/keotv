@@ -1,0 +1,15 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">KeoTV</string>
+    <string name="title_activity_main">KeoTV</string>
+    <string name="package_name">fr.keo.tv</string>
+    <string name="custom_url_scheme">fr.keo.tv</string>
+
+    <!-- Accessibility / TalkBack -->
+    <string name="desc_movie_poster">Movie poster</string>
+    <string name="desc_series_cover">Series cover</string>
+    <string name="desc_channel_logo">Channel logo</string>
+    <string name="desc_vod_poster">Program poster</string>
+    <string name="desc_live_channel_logo">Selected channel logo</string>
+    <string name="desc_vod_hero_poster">Selected program poster</string>
+</resources>

@@ -4867,195 +4867,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     // --- SECURE CLOUD SYNC (SUPABASE AUTH + RLS auth.uid() = id) ---
-    private static final String SUPABASE_URL = "https://qvfmfstwrkcerzlbemzb.supabase.co";
-    private static final String SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InF2Zm1mc3R3cmtjZXJ6bGJlbXpiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTIwNjE1NDksImV4cCI6MjEwNzYzNzU0OX0.-VCES2YX_FDjWct12sTgTaDtfqnqUfXfPcMS39UmRBs";
     private long lastSilentSyncMs = 0L;
-
-    private String readStreamSafe(InputStream is) {
-        if (is == null) return "";
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
-            StringBuilder sb = new StringBuilder();
-            String line;
-            while ((line = reader.readLine()) != null) sb.append(line);
-            return sb.toString();
-        } catch (Exception e) {
-            return "";
-        }
-    }
-
-    private String extractSupabaseError(String rawBody, int httpCode) {
-        if (rawBody != null && !rawBody.isEmpty()) {
-            try {
-                JsonObject errObj = JsonParser.parseString(rawBody).getAsJsonObject();
-                if (errObj.has("error_description") && !errObj.get("error_description").isJsonNull()) {
-                    return errObj.get("error_description").getAsString();
-                }
-                if (errObj.has("msg") && !errObj.get("msg").isJsonNull()) {
-                    return errObj.get("msg").getAsString();
-                }
-                if (errObj.has("message") && !errObj.get("message").isJsonNull()) {
-                    return errObj.get("message").getAsString();
-                }
-            } catch (Exception ignored) {}
-            if (rawBody.length() <= 140) return rawBody;
-            return rawBody.substring(0, 140) + "...";
-        }
-        return "Erreur HTTP " + httpCode;
-    }
-
-    // Returns { accessToken, userId, errorOrSignal }
-    private String[] authenticateSupabase(String email, String password, boolean isSignUp) {
-        try {
-            String cleanEmail = email != null ? email.trim().toLowerCase() : "";
-            String cleanPass = password != null ? password.trim() : "";
-            if (cleanEmail.isEmpty() || !cleanEmail.contains("@")) {
-                return new String[]{null, null, "Veuillez saisir une adresse email valide."};
-            }
-            if (cleanPass.length() < 6) {
-                return new String[]{null, null, "Le mot de passe doit comporter au moins 6 caractères."};
-            }
-
-            String endpoint = isSignUp
-                    ? SUPABASE_URL + "/auth/v1/signup"
-                    : SUPABASE_URL + "/auth/v1/token?grant_type=password";
-
-            JsonObject body = new JsonObject();
-            body.addProperty("email", cleanEmail);
-            body.addProperty("password", cleanPass);
-
-            HttpURLConnection conn = (HttpURLConnection) new URL(endpoint).openConnection();
-            conn.setRequestMethod("POST");
-            conn.setConnectTimeout(10000);
-            conn.setReadTimeout(15000);
-            conn.setRequestProperty("apikey", SUPABASE_ANON_KEY);
-            conn.setRequestProperty("Content-Type", "application/json");
-            conn.setRequestProperty("Accept", "application/json");
-            conn.setDoOutput(true);
-            conn.getOutputStream().write(body.toString().getBytes(StandardCharsets.UTF_8));
-
-            int code = conn.getResponseCode();
-            String respStr = readStreamSafe(code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream());
-            if (code < 200 || code >= 300) {
-                return new String[]{null, null, extractSupabaseError(respStr, code)};
-            }
-
-            JsonObject obj = JsonParser.parseString(respStr).getAsJsonObject();
-            String accessToken = obj.has("access_token") && !obj.get("access_token").isJsonNull()
-                    ? obj.get("access_token").getAsString() : "";
-            String refreshToken = obj.has("refresh_token") && !obj.get("refresh_token").isJsonNull()
-                    ? obj.get("refresh_token").getAsString() : "";
-            long expiresIn = obj.has("expires_in") && !obj.get("expires_in").isJsonNull()
-                    ? obj.get("expires_in").getAsLong() : 3600L;
-            String userId = "";
-            if (obj.has("user") && obj.get("user").isJsonObject()) {
-                JsonObject uObj = obj.getAsJsonObject("user");
-                if (uObj.has("id") && !uObj.get("id").isJsonNull()) {
-                    userId = uObj.get("id").getAsString();
-                }
-            }
-
-            if (isSignUp && accessToken.isEmpty()) {
-                return new String[]{null, null, "CONFIRM_EMAIL"};
-            }
-            if (accessToken.isEmpty() || userId.isEmpty()) {
-                return new String[]{null, null, "Session Supabase invalide."};
-            }
-
-            SharedPreferences prefs = getSharedPreferences("keotv_prefs", MODE_PRIVATE);
-            prefs.edit()
-                    .putString("cloud_username", cleanEmail)
-                    .putString("cloud_user_id", userId)
-                    .putString("cloud_access_token", SecureVault.encrypt(accessToken))
-                    .putString("cloud_refresh_token", SecureVault.encrypt(refreshToken))
-                    .putLong("cloud_token_expires_at", System.currentTimeMillis() + (expiresIn * 1000L))
-                    .remove("cloud_password")
-                    .apply();
-
-            return new String[]{accessToken, userId, null};
-        } catch (Exception e) {
-            return new String[]{null, null, e.getMessage() != null ? e.getMessage() : "Erreur réseau"};
-        }
-    }
-
-    // Returns { accessToken, userId } or null if not logged in / refresh failed
-    private String[] ensureValidSupabaseSession(boolean forceRefresh) {
-        SharedPreferences prefs = getSharedPreferences("keotv_prefs", MODE_PRIVATE);
-        String rawAccess = prefs.getString("cloud_access_token", "");
-        String rawRefresh = prefs.getString("cloud_refresh_token", "");
-        String accessToken = SecureVault.decrypt(rawAccess);
-        String refreshToken = SecureVault.decrypt(rawRefresh);
-        String userId = prefs.getString("cloud_user_id", "");
-        long expiresAt = prefs.getLong("cloud_token_expires_at", 0L);
-
-        // Migration transparente des jetons déjà stockés en clair vers le coffre matériel
-        boolean needsAccessMigrate = !rawAccess.isEmpty() && !SecureVault.isEncrypted(rawAccess);
-        boolean needsRefreshMigrate = !rawRefresh.isEmpty() && !SecureVault.isEncrypted(rawRefresh);
-        if (needsAccessMigrate || needsRefreshMigrate) {
-            SharedPreferences.Editor migEd = prefs.edit();
-            if (needsAccessMigrate) migEd.putString("cloud_access_token", SecureVault.encrypt(accessToken));
-            if (needsRefreshMigrate) migEd.putString("cloud_refresh_token", SecureVault.encrypt(refreshToken));
-            migEd.apply();
-        }
-
-        if (!forceRefresh && !accessToken.isEmpty() && !userId.isEmpty()
-                && System.currentTimeMillis() < (expiresAt - 60000L)) {
-            return new String[]{accessToken, userId};
-        }
-
-        if (refreshToken.isEmpty()) {
-            return null;
-        }
-
-        try {
-            JsonObject body = new JsonObject();
-            body.addProperty("refresh_token", refreshToken);
-
-            HttpURLConnection conn = (HttpURLConnection) new URL(SUPABASE_URL + "/auth/v1/token?grant_type=refresh_token").openConnection();
-            conn.setRequestMethod("POST");
-            conn.setConnectTimeout(10000);
-            conn.setReadTimeout(15000);
-            conn.setRequestProperty("apikey", SUPABASE_ANON_KEY);
-            conn.setRequestProperty("Content-Type", "application/json");
-            conn.setRequestProperty("Accept", "application/json");
-            conn.setDoOutput(true);
-            conn.getOutputStream().write(body.toString().getBytes(StandardCharsets.UTF_8));
-
-            int code = conn.getResponseCode();
-            if (code < 200 || code >= 300) {
-                return null;
-            }
-            String respStr = readStreamSafe(conn.getInputStream());
-            JsonObject obj = JsonParser.parseString(respStr).getAsJsonObject();
-            String newAccess = obj.has("access_token") && !obj.get("access_token").isJsonNull()
-                    ? obj.get("access_token").getAsString() : "";
-            String newRefresh = obj.has("refresh_token") && !obj.get("refresh_token").isJsonNull()
-                    ? obj.get("refresh_token").getAsString() : refreshToken;
-            long expiresIn = obj.has("expires_in") && !obj.get("expires_in").isJsonNull()
-                    ? obj.get("expires_in").getAsLong() : 3600L;
-            String newUid = userId;
-            if (obj.has("user") && obj.get("user").isJsonObject()) {
-                JsonObject uObj = obj.getAsJsonObject("user");
-                if (uObj.has("id") && !uObj.get("id").isJsonNull()) {
-                    newUid = uObj.get("id").getAsString();
-                }
-            }
-
-            if (newAccess.isEmpty() || newUid.isEmpty()) return null;
-
-            prefs.edit()
-                    .putString("cloud_user_id", newUid)
-                    .putString("cloud_access_token", SecureVault.encrypt(newAccess))
-                    .putString("cloud_refresh_token", SecureVault.encrypt(newRefresh))
-                    .putLong("cloud_token_expires_at", System.currentTimeMillis() + (expiresIn * 1000L))
-                    .remove("cloud_password")
-                    .apply();
-
-            return new String[]{newAccess, newUid};
-        } catch (Exception e) {
-            Log.w(TAG, "Supabase token refresh failed: " + e.getMessage());
-            return null;
-        }
-    }
 
     private void showCloudSyncDialog() {
         showCloudSyncDialog(-1);
@@ -5068,9 +4880,7 @@ public class MainActivity extends AppCompatActivity {
             final FocusSnapshot snap = returnToSettingsIndex < 0 ? captureCurrentFocusSnapshot() : null;
             final SharedPreferences prefs = getSharedPreferences("keotv_prefs", MODE_PRIVATE);
             final String lastUser = prefs.getString("cloud_username", "");
-            final boolean hasSession = !prefs.getString("cloud_user_id", "").isEmpty()
-                    && (!prefs.getString("cloud_access_token", "").isEmpty()
-                        || !prefs.getString("cloud_refresh_token", "").isEmpty());
+            final boolean hasSession = CloudSyncManager.hasActiveSession(this);
 
             LinearLayout layout = new LinearLayout(this);
             layout.setOrientation(LinearLayout.VERTICAL);
@@ -5141,14 +4951,14 @@ public class MainActivity extends AppCompatActivity {
                                 return;
                             }
                             Toast.makeText(MainActivity.this, "Connexion et sauvegarde Cloud...", Toast.LENGTH_SHORT).show();
-                            new Thread(() -> {
-                                String[] authRes = authenticateSupabase(ident, pass, false);
+                            CloudSyncManager.runAsync(() -> {
+                                String[] authRes = CloudSyncManager.authenticate(MainActivity.this, ident, pass, false);
                                 if (authRes[0] == null) {
                                     runOnUiThread(() -> Toast.makeText(MainActivity.this, "❌ Connexion échouée : " + authRes[2], Toast.LENGTH_LONG).show());
                                     return;
                                 }
                                 pushAccountsToCloud(true);
-                            }).start();
+                            });
                         } else if (hasSession) {
                             Toast.makeText(MainActivity.this, "Envoi de la sauvegarde Cloud...", Toast.LENGTH_SHORT).show();
                             pushAccountsToCloud(true);
@@ -5190,8 +5000,8 @@ public class MainActivity extends AppCompatActivity {
     private void signUpAndSyncCloud(final String email, final String password) {
         if (tvStatusBadge != null) tvStatusBadge.setText("⏳ Création compte...");
         Toast.makeText(this, "Création du compte Cloud pour '" + email + "'...", Toast.LENGTH_SHORT).show();
-        new Thread(() -> {
-            String[] authRes = authenticateSupabase(email, password, true);
+        CloudSyncManager.runAsync(() -> {
+            String[] authRes = CloudSyncManager.authenticate(MainActivity.this, email, password, true);
             if ("CONFIRM_EMAIL".equals(authRes[2])) {
                 runOnUiThread(() -> {
                     if (tvStatusBadge != null) tvStatusBadge.setText("📧 Confirmer email");
@@ -5214,41 +5024,17 @@ public class MainActivity extends AppCompatActivity {
                 Toast.makeText(MainActivity.this, "✅ Compte Cloud créé ! Sauvegarde en cours...", Toast.LENGTH_SHORT).show();
             });
             pushAccountsToCloud(true);
-        }).start();
+        });
     }
 
     static List<String> parseIdListFromJson(JsonObject userObj, String field) {
-        List<String> out = new ArrayList<>();
-        if (userObj == null || !userObj.has(field) || userObj.get(field).isJsonNull()) return out;
-        try {
-            JsonElement el = userObj.get(field);
-            if (el.isJsonArray()) {
-                JsonArray arr = el.getAsJsonArray();
-                for (int i = 0; i < arr.size(); i++) {
-                    if (!arr.get(i).isJsonNull()) {
-                        String val = arr.get(i).getAsString();
-                        if (val != null && !val.isEmpty()) out.add(val);
-                    }
-                }
-            } else if (el.isJsonObject()) {
-                for (String key : el.getAsJsonObject().keySet()) {
-                    if (key != null && !key.isEmpty()) out.add(key);
-                }
-            }
-        } catch (Exception e) {
-            Log.w(TAG, "Error parsing list field " + field + ": " + e.getMessage());
-        }
-        return out;
+        return CloudSyncManager.parseIdListFromJson(userObj, field);
     }
 
     static Set<String> mergeCloudAndLocalIds(java.util.Collection<String> local,
                                             java.util.Collection<String> pending,
                                             java.util.Collection<String> cloud) {
-        Set<String> merged = new HashSet<>();
-        if (local != null) for (String s : local) if (s != null && !s.isEmpty()) merged.add(s);
-        if (pending != null) for (String s : pending) if (s != null && !s.isEmpty()) merged.add(s);
-        if (cloud != null) for (String s : cloud) if (s != null && !s.isEmpty()) merged.add(s);
-        return merged;
+        return CloudSyncManager.mergeCloudAndLocalIds(local, pending, cloud);
     }
 
     private void applyCloudSettingsJson(JsonObject setObj) {
@@ -5292,49 +5078,15 @@ public class MainActivity extends AppCompatActivity {
         return settingsObj;
     }
 
-    private JsonArray fetchKeoUserProfile(String[] session) throws Exception {
-        String accessToken = session[0];
-        String userId = session[1];
-        String urlStr = SUPABASE_URL + "/rest/v1/keotv_users?id=eq." + URLEncoder.encode(userId, "UTF-8") + "&select=*";
-
-        for (int attempt = 0; attempt < 2; attempt++) {
-            HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
-            conn.setRequestMethod("GET");
-            conn.setConnectTimeout(10000);
-            conn.setReadTimeout(15000);
-            conn.setRequestProperty("apikey", SUPABASE_ANON_KEY);
-            conn.setRequestProperty("Authorization", "Bearer " + accessToken);
-            conn.setRequestProperty("Accept", "application/json");
-
-            int code = conn.getResponseCode();
-            if (code == 401 && attempt == 0) {
-                String[] refreshed = ensureValidSupabaseSession(true);
-                if (refreshed != null) {
-                    accessToken = refreshed[0];
-                    session[0] = refreshed[0];
-                    session[1] = refreshed[1];
-                    continue;
-                }
-            }
-            if (code != 200) {
-                String errBody = readStreamSafe(conn.getErrorStream());
-                throw new Exception(extractSupabaseError(errBody, code));
-            }
-            String respStr = readStreamSafe(conn.getInputStream());
-            return JsonParser.parseString(respStr).getAsJsonArray();
-        }
-        throw new Exception("Session expirée (HTTP 401)");
-    }
-
     private void pullAccountsFromCloud(final String ident, final String password) {
         if (tvStatusBadge != null) tvStatusBadge.setText("⏳ Connexion...");
         Toast.makeText(this, "Connexion sécurisée pour '" + (ident != null ? ident : "") + "'...", Toast.LENGTH_SHORT).show();
 
-        new Thread(() -> {
+        CloudSyncManager.runAsync(() -> {
             try {
                 String[] session;
                 if (password != null && !password.trim().isEmpty()) {
-                    String[] authRes = authenticateSupabase(ident, password, false);
+                    String[] authRes = CloudSyncManager.authenticate(MainActivity.this, ident, password, false);
                     if (authRes[0] == null) {
                         final String errMsg = authRes[2];
                         runOnUiThread(() -> {
@@ -5345,7 +5097,7 @@ public class MainActivity extends AppCompatActivity {
                     }
                     session = new String[]{authRes[0], authRes[1]};
                 } else {
-                    session = ensureValidSupabaseSession(false);
+                    session = CloudSyncManager.ensureValidSession(MainActivity.this, false);
                     if (session == null) {
                         runOnUiThread(() -> {
                             if (tvStatusBadge != null) tvStatusBadge.setText("🔒 Requis");
@@ -5356,7 +5108,7 @@ public class MainActivity extends AppCompatActivity {
                 }
 
                 String cleanIdent = getSharedPreferences("keotv_prefs", MODE_PRIVATE).getString("cloud_username", ident != null ? ident.trim().toLowerCase() : "");
-                JsonArray arr = fetchKeoUserProfile(session);
+                JsonArray arr = CloudSyncManager.fetchUserProfile(MainActivity.this, session);
                 if (arr.size() == 0) {
                     final KeoDatabase.PlaylistItem localPl = db != null ? db.getActivePlaylist() : null;
                     runOnUiThread(() -> {
@@ -5489,7 +5241,7 @@ public class MainActivity extends AppCompatActivity {
                     Toast.makeText(MainActivity.this, "Erreur de rapatriement : " + err, Toast.LENGTH_LONG).show();
                 });
             }
-        }).start();
+        });
     }
 
     private void pushAccountsToCloud(final boolean showToast) {
@@ -5502,9 +5254,9 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
 
-        new Thread(() -> {
+        CloudSyncManager.runAsync(() -> {
             try {
-                String[] session = ensureValidSupabaseSession(false);
+                String[] session = CloudSyncManager.ensureValidSession(MainActivity.this, false);
                 if (session == null) {
                     if (showToast) {
                         runOnUiThread(() -> Toast.makeText(MainActivity.this, "🔒 Session expirée : reconnectez-vous dans Synchronisation Cloud.", Toast.LENGTH_LONG).show());
@@ -5567,38 +5319,8 @@ public class MainActivity extends AppCompatActivity {
                 String isoNow = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).format(new Date());
                 payload.addProperty("updated_at", isoNow);
 
-                byte[] out = payload.toString().getBytes(StandardCharsets.UTF_8);
-                String urlStr = SUPABASE_URL + "/rest/v1/keotv_users?on_conflict=id";
-
-                int code = -1;
-                String respErr = "";
-                for (int attempt = 0; attempt < 2; attempt++) {
-                    HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
-                    conn.setRequestMethod("POST");
-                    conn.setConnectTimeout(10000);
-                    conn.setReadTimeout(15000);
-                    conn.setRequestProperty("apikey", SUPABASE_ANON_KEY);
-                    conn.setRequestProperty("Authorization", "Bearer " + session[0]);
-                    conn.setRequestProperty("Content-Type", "application/json");
-                    conn.setRequestProperty("Prefer", "resolution=merge-duplicates,return=representation");
-                    conn.setDoOutput(true);
-                    conn.getOutputStream().write(out);
-
-                    code = conn.getResponseCode();
-                    if (code == 401 && attempt == 0) {
-                        String[] refreshed = ensureValidSupabaseSession(true);
-                        if (refreshed != null) {
-                            session = refreshed;
-                            continue;
-                        }
-                    }
-                    if (code < 200 || code >= 300) {
-                        respErr = extractSupabaseError(readStreamSafe(conn.getErrorStream()), code);
-                    }
-                    break;
-                }
-
-                if (code >= 200 && code < 300) {
+                CloudSyncManager.UpsertResult res = CloudSyncManager.upsertUserProfile(MainActivity.this, session, payload);
+                if (res.ok) {
                     if (showToast) {
                         final int favCount = favSet.size();
                         final int hiddenGroupCount = hiddenGroupSet.size();
@@ -5607,12 +5329,10 @@ public class MainActivity extends AppCompatActivity {
                                 Toast.LENGTH_LONG).show());
                     }
                 } else {
-                    Log.w(TAG, "Cloud push failed HTTP " + code + ": " + respErr);
+                    Log.w(TAG, "Cloud push failed HTTP " + res.httpCode + ": " + res.error);
                     if (showToast) {
-                        final int fCode = code;
-                        final String fErr = respErr;
                         runOnUiThread(() -> Toast.makeText(MainActivity.this,
-                                "❌ Erreur sauvegarde Cloud (HTTP " + fCode + ") : " + fErr,
+                                "❌ Erreur sauvegarde Cloud (HTTP " + res.httpCode + ") : " + res.error,
                                 Toast.LENGTH_LONG).show());
                     }
                 }
@@ -5623,7 +5343,7 @@ public class MainActivity extends AppCompatActivity {
                     runOnUiThread(() -> Toast.makeText(MainActivity.this, "❌ Erreur sauvegarde Cloud : " + err, Toast.LENGTH_LONG).show());
                 }
             }
-        }).start();
+        });
     }
 
     private void syncCloudSilently() {
@@ -5641,13 +5361,13 @@ public class MainActivity extends AppCompatActivity {
         }
         lastSilentSyncMs = now;
 
-        new Thread(() -> {
+        CloudSyncManager.runAsync(() -> {
             try {
-                String[] session = ensureValidSupabaseSession(false);
+                String[] session = CloudSyncManager.ensureValidSession(MainActivity.this, false);
                 if (session == null) return;
 
                 String cleanIdent = email.trim().toLowerCase();
-                JsonArray arr = fetchKeoUserProfile(session);
+                JsonArray arr = CloudSyncManager.fetchUserProfile(MainActivity.this, session);
                 if (arr.size() == 0) {
                     if (force) {
                         pushAccountsToCloud(true);
@@ -5746,7 +5466,7 @@ public class MainActivity extends AppCompatActivity {
             } catch (Exception e) {
                 Log.w(TAG, "Silent cloud sync error: " + e.getMessage());
             }
-        }).start();
+        });
     }
 
     @Override
@@ -5776,6 +5496,31 @@ public class MainActivity extends AppCompatActivity {
         return "Normal (100%)";
     }
 
+    private void showDeleteCloudAccountDialog(final int returnToSettingsIndex) {
+        if (isFinishing() || isDestroyed()) return;
+        new AlertDialog.Builder(this)
+                .setTitle("🗑️ Supprimer mon compte Cloud")
+                .setMessage("Cette action supprime définitivement votre compte Cloud et toutes vos données synchronisées (playlists, favoris, réglages).\n\nVos réglages déjà présents sur cet appareil restent conservés localement.")
+                .setPositiveButton("Supprimer définitivement", (d, w) -> {
+                    Toast.makeText(MainActivity.this, "Suppression du compte Cloud...", Toast.LENGTH_SHORT).show();
+                    CloudSyncManager.runAsync(() -> {
+                        CloudSyncManager.DeleteResult res = CloudSyncManager.deleteOwnAccount(MainActivity.this);
+                        runOnUiThread(() -> {
+                            if (res.ok) {
+                                if (tvHeaderSyncInfo != null) tvHeaderSyncInfo.setText("");
+                                Toast.makeText(MainActivity.this, "Compte Cloud supprimé définitivement.", Toast.LENGTH_LONG).show();
+                                showSettingsDialog(Math.max(0, returnToSettingsIndex - 3));
+                            } else {
+                                Toast.makeText(MainActivity.this, "❌ Suppression impossible : " + res.error, Toast.LENGTH_LONG).show();
+                                showSettingsDialog(returnToSettingsIndex);
+                            }
+                        });
+                    });
+                })
+                .setNegativeButton("Annuler", (d, w) -> showSettingsDialog(returnToSettingsIndex))
+                .show();
+    }
+
     private void showSettingsDialog() {
         showSettingsDialog(0);
     }
@@ -5791,10 +5536,7 @@ public class MainActivity extends AppCompatActivity {
 
             final SharedPreferences prefs = getSharedPreferences("keotv_prefs", MODE_PRIVATE);
             final String cloudUser = prefs.getString("cloud_username", "");
-            final boolean isCloudConnected = !cloudUser.isEmpty()
-                    && !prefs.getString("cloud_user_id", "").isEmpty()
-                    && (!prefs.getString("cloud_access_token", "").isEmpty()
-                        || !prefs.getString("cloud_refresh_token", "").isEmpty());
+            final boolean isCloudConnected = CloudSyncManager.hasActiveSession(this);
 
             AlertDialog.Builder builder = new AlertDialog.Builder(this);
             LinearLayout root = new LinearLayout(this);
@@ -5940,17 +5682,17 @@ public class MainActivity extends AppCompatActivity {
                         "Déconnecter votre profil Cloud de cet appareil", v -> {
                             openingSubDialog[0] = true;
                             dialog.dismiss();
-                            prefs.edit()
-                                    .remove("cloud_username")
-                                    .remove("cloud_password")
-                                    .remove("cloud_user_id")
-                                    .remove("cloud_access_token")
-                                    .remove("cloud_refresh_token")
-                                    .remove("cloud_token_expires_at")
-                                    .apply();
+                            CloudSyncManager.clearLocalSession(this);
                             if (tvHeaderSyncInfo != null) tvHeaderSyncInfo.setText("");
                             Toast.makeText(this, "Compte Cloud déconnecté", Toast.LENGTH_SHORT).show();
                             showSettingsDialog(Math.max(0, idxCloudLogout - 2));
+                        }));
+                final int idxCloudDelete = listContainer.getChildCount();
+                listContainer.addView(createSettingsCard("🗑️", "Supprimer mon compte Cloud",
+                        "Effacer définitivement votre compte et vos données du serveur (RGPD)", v -> {
+                            openingSubDialog[0] = true;
+                            dialog.dismiss();
+                            showDeleteCloudAccountDialog(idxCloudDelete);
                         }));
             } else {
                 final int idxCloudConnect = listContainer.getChildCount();
@@ -5961,6 +5703,12 @@ public class MainActivity extends AppCompatActivity {
                             showCloudSyncDialog(idxCloudConnect);
                         }));
             }
+
+            // Politique de confidentialité
+            listContainer.addView(createSettingsCard("📄", "Politique de confidentialité",
+                    "Consulter la politique de confidentialité et de gestion des données", v -> {
+                        openWebUrl(CloudSyncManager.PRIVACY_POLICY_URL);
+                    }));
 
             // 7. Lecteur Vidéo & Performances
             final int idxPlayerSettings = listContainer.getChildCount();

@@ -416,6 +416,7 @@
                                 android:layout_width="36dp"
                                 android:layout_height="24dp"
                                 android:scaleType="fitCenter"
+                                android:contentDescription="@string/desc_live_channel_logo"
                                 android:layout_marginEnd="8dp"
                                 android:visibility="gone" />
 
@@ -576,6 +577,7 @@
                                 android:layout_height="152dp"
                                 android:layout_marginEnd="14dp"
                                 android:scaleType="fitCenter"
+                                android:contentDescription="@string/desc_vod_hero_poster"
                                 android:layout_gravity="end|center_vertical"
                                 android:background="#0D1526"
                                 android:contentDescription="Backdrop" />

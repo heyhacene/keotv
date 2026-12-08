@@ -26,6 +26,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:scaleType="fitCenter"
+                android:contentDescription="@string/desc_vod_poster"
                 android:adjustViewBounds="true"
                 android:src="@drawable/bg_poster_placeholder"
                 android:contentDescription="Affiche" />

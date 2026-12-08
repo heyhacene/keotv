@@ -19,7 +19,10 @@ import {
   Film,
   Clock,
   Send,
+  Trash2,
+  ShieldCheck,
 } from 'lucide-react';
+import Link from 'next/link';
 import {
   KeoUserAccount,
   loginKeoUser,
@@ -27,6 +30,7 @@ import {
   saveUserCloudSync,
   getActiveKeoUser,
   logoutKeoUser,
+  deleteKeoUserAccount,
   resetPasswordForEmail,
 } from '@/lib/supabase';
 
@@ -246,6 +250,24 @@ export default function WebSyncDashboard() {
     setStatusMessage({ type: 'success', text: 'Vous avez été déconnecté.' });
   };
 
+  const handleDeleteAccount = async () => {
+    if (!window.confirm('Supprimer définitivement votre compte Cloud et toutes les données associées (playlists, favoris, réglages) ? Cette action est irréversible.')) {
+      return;
+    }
+    setIsLoading(true);
+    setStatusMessage(null);
+    const res = await deleteKeoUserAccount();
+    setIsLoading(false);
+    if (res.success) {
+      setCurrentUser(null);
+      setAuthEmail('');
+      setAuthPassword('');
+      setStatusMessage({ type: 'success', text: 'Votre compte Cloud et vos données associées ont été supprimés.' });
+    } else {
+      setStatusMessage({ type: 'error', text: res.error || 'Impossible de supprimer le compte.' });
+    }
+  };
+
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 p-4 sm:p-8 font-sans">
       <div className="max-w-4xl mx-auto space-y-8">
@@ -392,7 +414,7 @@ export default function WebSyncDashboard() {
                 </div>
                 <h2 className="text-lg font-black text-white">{currentUser.user_label || currentUser.email}</h2>
                 <p className="text-xs text-slate-400">
-                  {currentUser.playlists?.length || 0} playlist(s) enregistrée(s) • {currentUser.favorites?.length || 0} favoris • {currentUser.watched_positions?.length || 0} reprise(s) VOD
+                  {currentUser.playlists?.length || 0} playlist(s) enregistrée(s) • {currentUser.favorites?.length || 0} favoris • {Array.isArray(currentUser.watched_positions) ? currentUser.watched_positions.length : Object.keys(currentUser.watched_positions || {}).length} reprise(s) VOD
                 </p>
               </div>
             </div>
@@ -413,6 +435,14 @@ export default function WebSyncDashboard() {
               >
                 <LogOut className="w-4 h-4" />
                 <span>Déconnexion</span>
+              </button>
+              <button
+                onClick={handleDeleteAccount}
+                disabled={isLoading}
+                className="px-4 py-2.5 bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/30 text-rose-300 rounded-xl text-xs font-bold transition flex items-center space-x-1.5"
+              >
+                <Trash2 className="w-4 h-4" />
+                <span>Supprimer mon compte</span>
               </button>
             </div>
           </div>
@@ -575,7 +605,7 @@ export default function WebSyncDashboard() {
         </div>
 
         {/* Section 3: Watched positions / Resume */}
-        {currentUser && currentUser.watched_positions && currentUser.watched_positions.length > 0 && (
+        {currentUser && Array.isArray(currentUser.watched_positions) && currentUser.watched_positions.length > 0 && (
           <div className="bg-slate-900 border border-white/10 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-4">
             <div className="flex items-center space-x-2 text-purple-400 font-bold text-sm uppercase tracking-wider">
               <Clock className="w-4 h-4" />
@@ -614,6 +644,17 @@ export default function WebSyncDashboard() {
             </div>
           </div>
         )}
+
+        <footer className="pt-4 border-t border-white/10 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-400">
+          <span>KeoTV — Lecteur multimédia neutre sans contenu embarqué</span>
+          <Link
+            href="/privacy"
+            className="text-sky-400 hover:text-sky-300 flex items-center space-x-1.5 transition"
+          >
+            <ShieldCheck className="w-4 h-4" />
+            <span>Politique de confidentialité</span>
+          </Link>
+        </footer>
       </div>
     </div>
   );

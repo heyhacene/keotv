@@ -68,3 +68,26 @@ DROP POLICY IF EXISTS "Envoi anonyme de feedback par l'application" ON public.ap
 CREATE POLICY "Envoi anonyme de feedback par l'application" ON public.app_feedback
   FOR INSERT
   WITH CHECK (true);
+
+-- ==============================================================
+-- KeoTV : Suppression autonome de compte (RGPD / Play Store)
+-- ==============================================================
+
+CREATE OR REPLACE FUNCTION public.delete_own_account()
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, auth
+AS $$
+BEGIN
+  IF auth.uid() IS NULL THEN
+    RAISE EXCEPTION 'Authentification requise';
+  END IF;
+  DELETE FROM public.keotv_users WHERE id = auth.uid();
+  DELETE FROM auth.users WHERE id = auth.uid();
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.delete_own_account() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.delete_own_account() FROM anon;
+GRANT EXECUTE ON FUNCTION public.delete_own_account() TO authenticated;
