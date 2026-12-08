@@ -92,7 +92,7 @@ import org.json.JSONObject;
  * - Channel info banner automatically animates in and fades out after 3.5 seconds.
  * - Back button cleanly returns to the KeoTV TV guide.
  */
-@UnstableApi
+@androidx.annotation.OptIn(markerClass = UnstableApi.class)
 public class PlayerActivity extends AppCompatActivity {
     public static boolean isPlayerActivityActive = false;
 
