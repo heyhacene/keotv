@@ -192,6 +192,11 @@ public class MainActivity extends AppCompatActivity {
     private final Map<String, JsonObject> vodDetailsCache = new ConcurrentHashMap<>();
 
     private String currentType = "live"; // "live", "replay", "vod", "series", "favs", "search"
+    private String selectedPlaylistFilterId = null; // null = Toutes les offres actives
+    private final Map<String, KeoDatabase.PlaylistItem> playlistLookup = new HashMap<>();
+    private int enabledPlaylistsCount = 0;
+    private View layoutPlaylistFilterBar;
+    private LinearLayout containerPlaylistPills;
     private KeoDatabase.CategoryItem selectedCategory = null;
     private KeoDatabase.ChannelItem activeChannel = null;
     private boolean isSearching = false;
@@ -296,8 +301,9 @@ public class MainActivity extends AppCompatActivity {
             getWindow().getDecorView().post(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 try {
+                    refreshPlaylistCacheAndPills();
                     KeoDatabase.PlaylistItem pl = (db != null) ? db.getActivePlaylist() : null;
-                    if (pl != null && pl.serverUrl != null && !pl.serverUrl.isEmpty()) {
+                    if (pl != null && ((pl.serverUrl != null && !pl.serverUrl.isEmpty()) || (pl.m3uUrl != null && !pl.m3uUrl.isEmpty()))) {
                         updateHeaderPlaylistInfo(pl);
                         syncCloudSilently();
                         maybeAutoSync(pl);
@@ -384,6 +390,8 @@ public class MainActivity extends AppCompatActivity {
         // TiviMate VOD Hero & Bouquet views
         layoutVodHero = findViewById(R.id.layout_vod_hero);
         layoutLiveHeader = findViewById(R.id.layout_live_header);
+        layoutPlaylistFilterBar = findViewById(R.id.layout_playlist_filter_bar);
+        containerPlaylistPills = findViewById(R.id.container_playlist_pills);
         panelBouquets = findViewById(R.id.panel_bouquets);
         sidebar = findViewById(R.id.sidebar);
         headerBar = findViewById(R.id.header_bar);
@@ -451,11 +459,14 @@ public class MainActivity extends AppCompatActivity {
         if (btnDiagnostic != null) btnDiagnostic.setOnClickListener(v -> showSettingsDialog());
 
         View btnLogin = findViewById(R.id.btn_header_login);
-        if (btnLogin != null) btnLogin.setOnClickListener(v -> showLoginDialog());
+        if (btnLogin != null) btnLogin.setOnClickListener(v -> showPlaylistsManagerDialog());
 
         View.OnKeyListener headerBtnKeyListener = (v, keyCode, ev) -> {
             if (ev.getAction() == KeyEvent.ACTION_DOWN) {
                 if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                    if (focusPlaylistFilterBar()) {
+                        return true;
+                    }
                     if ("search".equals(currentType) && etGlobalSearch != null && etGlobalSearch.getVisibility() == View.VISIBLE) {
                         etGlobalSearch.requestFocus();
                     } else if (layoutLiveHeader != null && layoutLiveHeader.getVisibility() == View.VISIBLE && etSearch != null && etSearch.getVisibility() == View.VISIBLE) {
@@ -923,6 +934,10 @@ public class MainActivity extends AppCompatActivity {
             preSearchSnapshot = null;
         }
         currentType = section;
+        if ("favs".equals(section)) {
+            selectedPlaylistFilterId = null;
+        }
+        refreshPlaylistCacheAndPills();
         updateSidebarHighlights();
         sectionLoadGeneration.incrementAndGet();
         categoryLoadGeneration.incrementAndGet();
@@ -1126,7 +1141,7 @@ public class MainActivity extends AppCompatActivity {
         new Thread(() -> {
             if (myGen != globalSearchGeneration.get() || !"search".equals(currentType)) return;
             final String streamTypeFilter = "all".equals(filter) ? null : filter;
-            final List<KeoDatabase.ChannelItem> results = db.searchChannels(q, streamTypeFilter);
+            final List<KeoDatabase.ChannelItem> results = db.searchChannels(q, streamTypeFilter, selectedPlaylistFilterId);
             if (myGen != globalSearchGeneration.get() || !"search".equals(currentType)) return;
             final List<KeoDatabase.ChannelItem> currentResults = new ArrayList<>(results);
 
@@ -1611,7 +1626,7 @@ public class MainActivity extends AppCompatActivity {
         } else {
             isSearching = true;
             new Thread(() -> {
-                final List<KeoDatabase.ChannelItem> results = db.searchChannels(q, "replay".equals(currentType) ? "live" : currentType);
+                final List<KeoDatabase.ChannelItem> results = db.searchChannels(q, "replay".equals(currentType) ? "live" : currentType, selectedPlaylistFilterId);
                 runOnUiThread(() -> {
                     if (tvChannelsHeader != null) {
                         tvChannelsHeader.setText("RÉSULTATS (" + results.size() + ")");
@@ -2130,14 +2145,15 @@ public class MainActivity extends AppCompatActivity {
             vodHeroHandler.removeCallbacks(pendingVodHeroRunnable);
         }
 
-        final KeoDatabase.PlaylistItem pl = db.getActivePlaylist();
-        if (pl != null && pl.serverUrl != null && !pl.serverUrl.isEmpty() && "vod".equals(item.streamType)) {
+        final KeoDatabase.PlaylistItem pl = db.getPlaylistForChannel(item);
+        if (pl != null && "xtream".equalsIgnoreCase(pl.type) && pl.serverUrl != null && !pl.serverUrl.isEmpty() && "vod".equals(item.streamType)) {
             JsonObject cachedInfo = vodDetailsCache.get(item.id);
             if (cachedInfo != null) {
                 applyVodHeroExtraInfo(item, cachedInfo);
             } else {
+                final String vodLookupId = (item.streamId != null && !item.streamId.isEmpty()) ? item.streamId : item.id;
                 pendingVodHeroRunnable = () -> {
-                    xtreamClient.fetchVodInfo(pl.serverUrl, pl.username, pl.password, item.id, new XtreamClient.VodInfoCallback() {
+                    xtreamClient.fetchVodInfo(pl.serverUrl, pl.username, pl.password, vodLookupId, new XtreamClient.VodInfoCallback() {
                         @Override
                         public void onSuccess(JsonObject info, JsonObject movieData) {
                             if (isFinishing() || isDestroyed()) return;
@@ -2223,27 +2239,28 @@ public class MainActivity extends AppCompatActivity {
             boolean showFavs = prefs.getBoolean("pref_show_favorites_category", true);
             boolean showForYou = prefs.getBoolean("pref_show_for_you", true);
 
+            final String plFilter = selectedPlaylistFilterId;
             if ("replay".equals(loadType)) {
-                cats = db.getReplayCategories();
+                cats = db.getReplayCategories(plFilter);
             } else if ("favs".equals(loadType)) {
                 cats = new ArrayList<>();
-                int favAll = db.getFavoriteCount();
+                int favAll = db.getFavoriteCount(null, plFilter);
                 cats.add(new KeoDatabase.CategoryItem("grp_favs", "⭐ Tous les favoris", "favs", favAll, 0));
-                int favLive = db.getFavoriteCount("live");
+                int favLive = db.getFavoriteCount("live", plFilter);
                 if (favLive > 0) cats.add(new KeoDatabase.CategoryItem("grp_favs_live", "📺 Chaînes TV", "favs", favLive, 1));
-                int favVod = db.getFavoriteCount("vod");
+                int favVod = db.getFavoriteCount("vod", plFilter);
                 if (favVod > 0) cats.add(new KeoDatabase.CategoryItem("grp_favs_vod", "🎬 Films", "favs", favVod, 2));
-                int favSeries = db.getFavoriteCount("series");
+                int favSeries = db.getFavoriteCount("series", plFilter);
                 if (favSeries > 0) cats.add(new KeoDatabase.CategoryItem("grp_favs_series", "🍿 Séries", "favs", favSeries, 3));
             } else {
-                cats = new ArrayList<>(db.getCategories(loadType, showFavs));
+                cats = new ArrayList<>(db.getCategories(loadType, showFavs, plFilter));
                 if (showForYou && "vod".equals(loadType)) {
-                    int forYouCount = db.getForYouVodCount();
+                    int forYouCount = db.getForYouVodCount(plFilter);
                     if (forYouCount > 0) {
                         cats.add(0, new KeoDatabase.CategoryItem("cat_vod_for_you", "✨ Pour vous", "vod", forYouCount, -1));
                     }
                 } else if (showForYou && "series".equals(loadType)) {
-                    int forYouCount = db.getForYouSeriesCount();
+                    int forYouCount = db.getForYouSeriesCount(plFilter);
                     if (forYouCount > 0) {
                         cats.add(0, new KeoDatabase.CategoryItem("cat_series_for_you", "✨ Pour vous", "series", forYouCount, -1));
                     }
@@ -2307,21 +2324,22 @@ public class MainActivity extends AppCompatActivity {
         new Thread(() -> {
             if (myCatGen != categoryLoadGeneration.get()) return;
             List<KeoDatabase.ChannelItem> channelsList = new ArrayList<>();
+            final String plFilter = selectedPlaylistFilterId;
             try {
                 if ("replay".equals(loadType)) {
                     channelsList = db.getReplayChannelsByGroup(cat.id);
                 } else if ("cat_vod_for_you".equals(cat.id)) {
-                    channelsList = db.getForYouVod(MainActivity.this, 60);
+                    channelsList = db.getForYouVod(MainActivity.this, 60, plFilter);
                 } else if ("cat_series_for_you".equals(cat.id)) {
-                    channelsList = db.getForYouSeries(MainActivity.this, 60);
+                    channelsList = db.getForYouSeries(MainActivity.this, 60, plFilter);
                 } else if ("grp_favs".equals(cat.id)) {
-                    channelsList = db.getFavoriteChannels();
+                    channelsList = db.getFavoriteChannels(null, plFilter);
                 } else if ("grp_favs_live".equals(cat.id)) {
-                    channelsList = db.getFavoriteChannels("live");
+                    channelsList = db.getFavoriteChannels("live", plFilter);
                 } else if ("grp_favs_vod".equals(cat.id)) {
-                    channelsList = db.getFavoriteChannels("vod");
+                    channelsList = db.getFavoriteChannels("vod", plFilter);
                 } else if ("grp_favs_series".equals(cat.id)) {
-                    channelsList = db.getFavoriteChannels("series");
+                    channelsList = db.getFavoriteChannels("series", plFilter);
                 } else {
                     channelsList = db.getChannelsByGroup(cat.id);
                 }
@@ -2424,17 +2442,25 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void fetchEpgForChannel(final KeoDatabase.ChannelItem ch) {
-        if (ch == null || ch.streamId == null || ch.streamId.isEmpty()) return;
+        if (ch == null) return;
         if (pendingEpgRequests.contains(ch.id)) return;
-        pendingEpgRequests.add(ch.id);
 
-        KeoDatabase.PlaylistItem pl = db.getActivePlaylist();
-        if (pl == null || pl.serverUrl == null || pl.serverUrl.isEmpty()) {
-            pendingEpgRequests.remove(ch.id);
-            return;
+        KeoDatabase.PlaylistItem pl = db.getPlaylistForChannel(ch);
+        if (pl == null) return;
+
+        boolean isM3u = "m3u".equalsIgnoreCase(pl.type);
+        if (isM3u) {
+            if (pl.epgUrl == null || pl.epgUrl.trim().isEmpty() || ch.epgChannelId == null || ch.epgChannelId.trim().isEmpty()) {
+                return;
+            }
+        } else {
+            if (pl.serverUrl == null || pl.serverUrl.isEmpty() || ch.streamId == null || ch.streamId.isEmpty()) {
+                return;
+            }
         }
 
-        XtreamClient.fetchFullChannelTimeline(pl.serverUrl, pl.username, pl.password, ch.streamId, ch.tvArchive == 1, new XtreamClient.EpgCallback() {
+        pendingEpgRequests.add(ch.id);
+        XtreamClient.EpgCallback epgCb = new XtreamClient.EpgCallback() {
             @Override
             public void onSuccess(List<XtreamClient.EpgProgram> programs, XtreamClient.EpgProgram current, XtreamClient.EpgProgram next) {
                 pendingEpgRequests.remove(ch.id);
@@ -2494,7 +2520,12 @@ public class MainActivity extends AppCompatActivity {
                 pendingEpgRequests.remove(ch.id);
                 // Silently ignore background EPG failures
             }
-        });
+        };
+        if (isM3u) {
+            M3uClient.fetchXmltvTimeline(pl.epgUrl, ch.epgChannelId, epgCb);
+        } else {
+            XtreamClient.fetchFullChannelTimeline(pl.serverUrl, pl.username, pl.password, ch.streamId, ch.tvArchive == 1, epgCb);
+        }
     }
 
     private void updateLiveHeroBanner(KeoDatabase.ChannelItem ch, XtreamClient.EpgProgram prog, boolean isPast, boolean isCurrent, boolean isFuture) {
@@ -3315,7 +3346,7 @@ public class MainActivity extends AppCompatActivity {
 
         try {
             final FocusSnapshot snap = captureCurrentFocusSnapshot();
-            final KeoDatabase.PlaylistItem pl = db.getActivePlaylist();
+            final KeoDatabase.PlaylistItem pl = db.getPlaylistForChannel(movieItem);
             View view = LayoutInflater.from(this).inflate(R.layout.dialog_movie_detail, null);
 
             TextView tvTitle = view.findViewById(R.id.tv_movie_title);
@@ -3388,8 +3419,9 @@ public class MainActivity extends AppCompatActivity {
             };
             updatePlayButtons.run();
 
-            if (pl != null && pl.serverUrl != null && !pl.serverUrl.isEmpty()) {
-                xtreamClient.fetchVodInfo(pl.serverUrl, pl.username, pl.password, movieItem.id, new XtreamClient.VodInfoCallback() {
+            if (pl != null && "xtream".equalsIgnoreCase(pl.type) && pl.serverUrl != null && !pl.serverUrl.isEmpty()) {
+                final String vodLookupId = (movieItem.streamId != null && !movieItem.streamId.isEmpty()) ? movieItem.streamId : movieItem.id;
+                xtreamClient.fetchVodInfo(pl.serverUrl, pl.username, pl.password, vodLookupId, new XtreamClient.VodInfoCallback() {
                     @Override
                     public void onSuccess(JsonObject info, JsonObject movieData) {
                         if (isFinishing() || isDestroyed()) return;
@@ -3581,7 +3613,7 @@ public class MainActivity extends AppCompatActivity {
 
         try {
             final FocusSnapshot snap = captureCurrentFocusSnapshot();
-            final KeoDatabase.PlaylistItem pl = db.getActivePlaylist();
+            final KeoDatabase.PlaylistItem pl = db.getPlaylistForChannel(seriesItem);
             View view = LayoutInflater.from(this).inflate(R.layout.dialog_series_detail, null);
 
             TextView tvTitle = view.findViewById(R.id.tv_series_title);
@@ -3616,7 +3648,9 @@ public class MainActivity extends AppCompatActivity {
             }
 
             final String[] firstActor = new String[]{""};
-            final String rawId = seriesItem.id.replace("xtream_series_", "");
+            final String rawId = (seriesItem.streamId != null && !seriesItem.streamId.isEmpty())
+                    ? seriesItem.streamId
+                    : seriesItem.id.replaceFirst("^.*xtream_series_", "");
 
             // Pre-populate cached metadata
             if (seriesItem.rating != null && !seriesItem.rating.isEmpty()) {
@@ -3722,7 +3756,7 @@ public class MainActivity extends AppCompatActivity {
                 });
             }
 
-            if (pl != null && pl.serverUrl != null && !pl.serverUrl.isEmpty()) {
+            if (pl != null && "xtream".equalsIgnoreCase(pl.type) && pl.serverUrl != null && !pl.serverUrl.isEmpty()) {
                 xtreamClient.fetchSeriesInfo(pl.serverUrl, pl.username, pl.password, rawId, new XtreamClient.SeriesInfoCallback() {
                     @Override
                     public void onSuccess(JsonObject seriesDetails) {
@@ -4042,15 +4076,15 @@ public class MainActivity extends AppCompatActivity {
         if ("vod".equals(ch.streamType) || "series".equals(ch.streamType)) return;
 
         final FocusSnapshot snap = captureCurrentFocusSnapshot();
-        final KeoDatabase.PlaylistItem pl = db.getActivePlaylist();
-        if (pl == null || pl.serverUrl == null || pl.serverUrl.isEmpty()) {
-            Toast.makeText(this, "Compte non configuré", Toast.LENGTH_SHORT).show();
+        final KeoDatabase.PlaylistItem pl = db.getPlaylistForChannel(ch);
+        if (pl == null || !"xtream".equalsIgnoreCase(pl.type) || pl.serverUrl == null || pl.serverUrl.isEmpty()) {
+            Toast.makeText(this, "Le Replay est disponible uniquement sur les offres Xtream compatibles.", Toast.LENGTH_SHORT).show();
             return;
         }
 
         final String streamId = (ch.streamId != null && !ch.streamId.isEmpty())
                 ? ch.streamId
-                : ch.id.replace("xtream_live_", "").replace("xtream_replay_", "");
+                : ch.id.replaceFirst("^.*xtream_(live|replay)_", "");
 
         Toast.makeText(this, "Chargement des programmes en Replay...", Toast.LENGTH_SHORT).show();
         xtreamClient.fetchCatchupPrograms(pl.serverUrl, pl.username, pl.password, streamId, 3, new XtreamClient.CatchupCallback() {
@@ -4486,18 +4520,28 @@ public class MainActivity extends AppCompatActivity {
         if ("vod".equals(ch.streamType) || "series".equals(ch.streamType)) return;
 
         final FocusSnapshot snap = captureCurrentFocusSnapshot();
-        final KeoDatabase.PlaylistItem pl = db.getActivePlaylist();
-        if (pl == null || pl.serverUrl == null || pl.serverUrl.isEmpty()) {
+        final KeoDatabase.PlaylistItem pl = db.getPlaylistForChannel(ch);
+        if (pl == null) {
+            Toast.makeText(this, "Compte non configuré", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        boolean isM3u = "m3u".equalsIgnoreCase(pl.type);
+        if (isM3u) {
+            if (pl.epgUrl == null || pl.epgUrl.trim().isEmpty() || ch.epgChannelId == null || ch.epgChannelId.trim().isEmpty()) {
+                Toast.makeText(this, "Aucun guide XMLTV configuré pour cette chaîne M3U.", Toast.LENGTH_SHORT).show();
+                return;
+            }
+        } else if (pl.serverUrl == null || pl.serverUrl.isEmpty()) {
             Toast.makeText(this, "Compte non configuré", Toast.LENGTH_SHORT).show();
             return;
         }
 
         final String streamId = (ch.streamId != null && !ch.streamId.isEmpty())
                 ? ch.streamId
-                : ch.id.replace("xtream_live_", "").replace("xtream_replay_", "");
+                : ch.id.replaceFirst("^.*xtream_(live|replay)_", "");
 
         Toast.makeText(this, "Chargement du guide TV...", Toast.LENGTH_SHORT).show();
-        xtreamClient.fetchShortEpg(pl.serverUrl, pl.username, pl.password, streamId, 15, new XtreamClient.EpgCallback() {
+        XtreamClient.EpgCallback futureEpgCb = new XtreamClient.EpgCallback() {
             @Override
             public void onSuccess(List<XtreamClient.EpgProgram> programs, XtreamClient.EpgProgram current, XtreamClient.EpgProgram next) {
                 if (isFinishing() || isDestroyed()) return;
@@ -4741,7 +4785,12 @@ public class MainActivity extends AppCompatActivity {
                 if (isFinishing() || isDestroyed()) return;
                 Toast.makeText(MainActivity.this, "Erreur Guide TV : " + error, Toast.LENGTH_SHORT).show();
             }
-        });
+        };
+        if (isM3u) {
+            M3uClient.fetchXmltvTimeline(pl.epgUrl, ch.epgChannelId, futureEpgCb);
+        } else {
+            xtreamClient.fetchShortEpg(pl.serverUrl, pl.username, pl.password, streamId, 15, futureEpgCb);
+        }
     }
 
     private static boolean autoSyncChecked = false;
@@ -4767,18 +4816,82 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void triggerSync() {
-        KeoDatabase.PlaylistItem pl = db.getActivePlaylist();
-        if (pl == null || pl.serverUrl == null || pl.serverUrl.isEmpty()) {
-            Toast.makeText(this, "Veuillez d'abord configurer votre compte IPTV", Toast.LENGTH_LONG).show();
-            showCloudSyncDialog();
+        List<KeoDatabase.PlaylistItem> enabled = db.getEnabledPlaylists();
+        if (enabled.isEmpty()) {
+            List<KeoDatabase.PlaylistItem> all = db.getAllPlaylists();
+            if (all.isEmpty()) {
+                Toast.makeText(this, "Veuillez d'abord ajouter une offre IPTV", Toast.LENGTH_LONG).show();
+                showPlaylistsManagerDialog();
+            } else {
+                Toast.makeText(this, "Toutes vos offres sont actuellement désactivées", Toast.LENGTH_LONG).show();
+                showPlaylistsManagerDialog();
+            }
             return;
         }
 
-        tvStatusBadge.setText("🔄 Synchronisation...");
+        if (enabled.size() == 1) {
+            triggerSyncSingle(enabled.get(0));
+            return;
+        }
+
+        tvStatusBadge.setText("🔄 Synchro (" + enabled.size() + " offres)...");
+        tvStatusBadge.setBackgroundColor(0xFF0284C7);
+
+        PlaylistManager.syncAllEnabled(enabled, xtreamClient, db, new PlaylistManager.MultiSyncCallback() {
+            @Override
+            public void onProgress(String message) {
+                runOnUiThread(() -> tvStatusBadge.setText("🔄 " + message));
+            }
+
+            @Override
+            public void onAllComplete(int totalLive, int totalVod, int totalSeries, int succeededCount, List<String> errors, String firstTlsError) {
+                runOnUiThread(() -> {
+                    if (succeededCount == 0 && firstTlsError != null) {
+                        tvStatusBadge.setText("❌ Erreur");
+                        tvStatusBadge.setBackgroundColor(0xFF4C0519);
+                        if (!isFinishing() && !isDestroyed()) {
+                            showTlsTrustDialog(firstTlsError, MainActivity.this::triggerSync);
+                        }
+                        return;
+                    }
+                    if (errors.isEmpty()) {
+                        tvStatusBadge.setText("✅ Prêt (" + totalLive + " TV, " + totalVod + " films, " + totalSeries + " séries)");
+                        tvStatusBadge.setBackgroundColor(0xFF132E27);
+                    } else if (succeededCount > 0) {
+                        tvStatusBadge.setText("⚠️ Partiel (" + succeededCount + "/" + enabled.size() + " offres)");
+                        tvStatusBadge.setBackgroundColor(0xFF78350F);
+                    } else {
+                        tvStatusBadge.setText("❌ Erreur");
+                        tvStatusBadge.setBackgroundColor(0xFF4C0519);
+                    }
+                    if (db != null) db.applyPendingCloudState();
+                    refreshPlaylistCacheAndPills();
+                    loadLocalData();
+                    if (db != null) db.warmUpSearchIndexAsync();
+                    if (errors.isEmpty()) {
+                        Toast.makeText(MainActivity.this, "✅ " + succeededCount + " offres synchronisées !", Toast.LENGTH_LONG).show();
+                    } else if (!isFinishing() && !isDestroyed()) {
+                        StringBuilder sb = new StringBuilder();
+                        for (String e : errors) sb.append("• ").append(e).append("\n");
+                        new AlertDialog.Builder(MainActivity.this)
+                                .setTitle("⚠️ Rapport de synchronisation")
+                                .setMessage(sb.toString().trim() + "\n\nLes autres offres restent utilisables normalement.")
+                                .setPositiveButton("Fermer", null)
+                                .show();
+                    }
+                });
+            }
+        });
+    }
+
+    private void triggerSyncSingle(final KeoDatabase.PlaylistItem pl) {
+        if (pl == null) return;
+        final String label = (pl.name != null && !pl.name.isEmpty()) ? pl.name : "Offre IPTV";
+        tvStatusBadge.setText("🔄 Synchro " + label + "...");
         tvStatusBadge.setBackgroundColor(0xFF0284C7);
 
         final String[] syncWarning = new String[]{null};
-        xtreamClient.syncPlaylist(pl.serverUrl, pl.username, pl.password, db, new XtreamClient.SyncCallback() {
+        XtreamClient.SyncCallback cb = new XtreamClient.SyncCallback() {
             @Override
             public void onProgress(String message) {
                 runOnUiThread(() -> tvStatusBadge.setText("🔄 " + message));
@@ -4801,14 +4914,15 @@ public class MainActivity extends AppCompatActivity {
                         tvStatusBadge.setBackgroundColor(0xFF78350F);
                     }
                     if (db != null) db.applyPendingCloudState();
+                    refreshPlaylistCacheAndPills();
                     loadLocalData();
                     if (db != null) db.warmUpSearchIndexAsync();
                     if (warning == null) {
-                        Toast.makeText(MainActivity.this, "Synchronisation terminée avec succès !", Toast.LENGTH_LONG).show();
+                        Toast.makeText(MainActivity.this, "Synchronisation terminée (« " + label + " ») !", Toast.LENGTH_LONG).show();
                     } else if (!isFinishing() && !isDestroyed()) {
                         new AlertDialog.Builder(MainActivity.this)
                                 .setTitle("⚠️ Synchronisation incomplète")
-                                .setMessage(warning + "\n\nLes données précédentes sont conservées. Relancez la synchronisation (bouton Sync) ou vérifiez votre connexion.")
+                                .setMessage(warning + "\n\nLes données précédentes sont conservées.")
                                 .setPositiveButton("Fermer", null)
                                 .show();
                     }
@@ -4823,22 +4937,27 @@ public class MainActivity extends AppCompatActivity {
 
                     if (isFinishing() || isDestroyed()) return;
                     if (error != null && error.startsWith(XtreamClient.TLS_ERROR_PREFIX)) {
-                        showTlsTrustDialog(error);
+                        showTlsTrustDialog(error, () -> triggerSyncSingle(pl));
                         return;
                     }
                     new AlertDialog.Builder(MainActivity.this)
-                            .setTitle("⚠️ Erreur de synchronisation IPTV")
-                            .setMessage("Impossible de synchroniser avec le serveur IPTV :\n\n" + error + "\n\n💡 Vérifiez votre connexion internet ou vos identifiants.")
+                            .setTitle("⚠️ Erreur de synchronisation (« " + label + " »)")
+                            .setMessage("Impossible de synchroniser avec le serveur IPTV :\n\n" + error + "\n\n💡 Vérifiez votre connexion ou les paramètres de l'offre.")
                             .setPositiveButton("Fermer", null)
-                            .setNeutralButton("Vérifier le compte", (dialog, which) -> showLoginDialog())
+                            .setNeutralButton("Gérer mes offres", (dialog, which) -> showPlaylistsManagerDialog())
                             .show();
                 });
             }
-        });
+        };
+        if ("m3u".equalsIgnoreCase(pl.type)) {
+            M3uClient.syncPlaylist(pl, db, cb);
+        } else {
+            xtreamClient.syncPlaylist(pl, db, cb);
+        }
     }
 
     // Certificat HTTPS invalide : l'utilisateur peut approuver CE serveur uniquement (jamais tous les serveurs)
-    private void showTlsTrustDialog(String taggedError) {
+    private void showTlsTrustDialog(String taggedError, final Runnable retryAction) {
         if (isFinishing() || isDestroyed()) return;
         String rest = taggedError.substring(XtreamClient.TLS_ERROR_PREFIX.length());
         int sep = rest.indexOf("::");
@@ -4853,16 +4972,192 @@ public class MainActivity extends AppCompatActivity {
                 .setPositiveButton("Faire confiance à ce serveur", (d, w) -> {
                     TlsTrust.trust(MainActivity.this, host);
                     Toast.makeText(MainActivity.this, "Serveur approuvé : " + host, Toast.LENGTH_SHORT).show();
-                    triggerSync();
+                    if (retryAction != null) retryAction.run();
                 })
                 .setNegativeButton("Annuler", null)
                 .show();
     }
 
     private void updateHeaderPlaylistInfo(KeoDatabase.PlaylistItem pl) {
-        if (tvHeaderSyncInfo != null && pl != null) {
+        if (tvHeaderSyncInfo == null) return;
+        List<KeoDatabase.PlaylistItem> enabled = db != null ? db.getEnabledPlaylists() : Collections.emptyList();
+        if (enabled.size() >= 2) {
+            tvHeaderSyncInfo.setText("📡 " + enabled.size() + " offres actives");
+        } else if (pl != null) {
             String exp = (pl.expDate != null && !pl.expDate.isEmpty()) ? " • Exp: " + pl.expDate : "";
-            tvHeaderSyncInfo.setText(pl.name + " (" + pl.username + ")" + exp);
+            String sub = "m3u".equalsIgnoreCase(pl.type) ? "M3U" : (pl.username != null ? pl.username : "");
+            tvHeaderSyncInfo.setText(pl.name + (sub.isEmpty() ? "" : " (" + sub + ")") + exp);
+        } else {
+            tvHeaderSyncInfo.setText("Aucune offre configurée");
+        }
+    }
+
+    private boolean focusPlaylistFilterBar() {
+        if (layoutPlaylistFilterBar == null || layoutPlaylistFilterBar.getVisibility() != View.VISIBLE
+                || containerPlaylistPills == null || containerPlaylistPills.getChildCount() == 0) {
+            return false;
+        }
+        int targetIdx = 0;
+        if (selectedPlaylistFilterId != null) {
+            for (int i = 0; i < containerPlaylistPills.getChildCount(); i++) {
+                Object tag = containerPlaylistPills.getChildAt(i).getTag();
+                if (selectedPlaylistFilterId.equals(tag)) {
+                    targetIdx = i;
+                    break;
+                }
+            }
+        }
+        containerPlaylistPills.getChildAt(targetIdx).requestFocus();
+        return true;
+    }
+
+    private void refreshPlaylistCacheAndPills() {
+        if (db == null) return;
+        List<KeoDatabase.PlaylistItem> all = db.getAllPlaylists();
+        playlistLookup.clear();
+        List<KeoDatabase.PlaylistItem> enabled = new ArrayList<>();
+        for (KeoDatabase.PlaylistItem p : all) {
+            if (p != null && p.id != null) {
+                playlistLookup.put(p.id, p);
+                if (p.enabled) enabled.add(p);
+            }
+        }
+        enabledPlaylistsCount = enabled.size();
+
+        if (selectedPlaylistFilterId != null) {
+            KeoDatabase.PlaylistItem cur = playlistLookup.get(selectedPlaylistFilterId);
+            if (cur == null || !cur.enabled) {
+                selectedPlaylistFilterId = null;
+            }
+        }
+
+        updateHeaderPlaylistInfo(enabled.isEmpty() ? (all.isEmpty() ? null : all.get(0)) : enabled.get(0));
+
+        if (layoutPlaylistFilterBar == null || containerPlaylistPills == null) return;
+        if (enabled.size() < 2) {
+            layoutPlaylistFilterBar.setVisibility(View.GONE);
+            containerPlaylistPills.removeAllViews();
+            return;
+        }
+
+        layoutPlaylistFilterBar.setVisibility(View.VISIBLE);
+        containerPlaylistPills.removeAllViews();
+
+        List<KeoDatabase.PlaylistItem> entries = new ArrayList<>();
+        entries.add(null); // null = Toutes
+        entries.addAll(enabled);
+
+        for (int i = 0; i < entries.size(); i++) {
+            final KeoDatabase.PlaylistItem pl = entries.get(i);
+            final boolean isAll = (pl == null);
+            final boolean isSelected = isAll ? (selectedPlaylistFilterId == null) : pl.id.equals(selectedPlaylistFilterId);
+            final int accent = isAll ? 0xFF38BDF8 : PlaylistManager.parseColorSafe(pl.colorHex);
+
+            LinearLayout pill = new LinearLayout(this);
+            pill.setOrientation(LinearLayout.HORIZONTAL);
+            pill.setGravity(Gravity.CENTER_VERTICAL);
+            pill.setPadding(dpToPx(10), dpToPx(3), dpToPx(10), dpToPx(3));
+            pill.setFocusable(true);
+            pill.setClickable(true);
+            pill.setTag(isAll ? "__ALL__" : pl.id);
+
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(dpToPx(14));
+            if (isSelected) {
+                bg.setColor(PlaylistManager.withAlpha(accent, 65));
+                bg.setStroke(dpToPx(1), accent);
+            } else {
+                bg.setColor(0xFF1E293B);
+                bg.setStroke(dpToPx(1), 0xFF334155);
+            }
+            pill.setBackground(bg);
+
+            if (!isAll) {
+                View dot = new View(this);
+                GradientDrawable dotBg = new GradientDrawable();
+                dotBg.setShape(GradientDrawable.OVAL);
+                dotBg.setColor(accent);
+                dot.setBackground(dotBg);
+                LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dpToPx(7), dpToPx(7));
+                dlp.marginEnd = dpToPx(6);
+                pill.addView(dot, dlp);
+            }
+
+            TextView tv = new TextView(this);
+            tv.setText(isAll ? ("🌐 Toutes (" + enabled.size() + ")") : pl.name);
+            tv.setTextColor(isSelected ? Color.WHITE : 0xFFCBD5E1);
+            tv.setTextSize(11f);
+            tv.setTypeface(isSelected ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            tv.setSingleLine(true);
+            pill.addView(tv);
+
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.marginEnd = dpToPx(8);
+            pill.setLayoutParams(lp);
+
+            pill.setOnFocusChangeListener((v, hasFocus) -> {
+                GradientDrawable d = (GradientDrawable) v.getBackground();
+                if (hasFocus) {
+                    d.setStroke(dpToPx(2), Color.WHITE);
+                } else {
+                    d.setStroke(dpToPx(1), isSelected ? accent : 0xFF334155);
+                }
+            });
+
+            pill.setOnClickListener(v -> {
+                String nextFilter = isAll ? null : pl.id;
+                if ((selectedPlaylistFilterId == null && nextFilter == null)
+                        || (selectedPlaylistFilterId != null && selectedPlaylistFilterId.equals(nextFilter))) {
+                    return;
+                }
+                selectedPlaylistFilterId = nextFilter;
+                restoredCategoryId = null;
+                selectedCategory = null;
+                refreshPlaylistCacheAndPills();
+                if ("search".equals(currentType)) {
+                    if (etGlobalSearch != null && etGlobalSearch.getText().length() >= 2) {
+                        runGlobalSearch(etGlobalSearch.getText().toString(), false, false);
+                    }
+                } else {
+                    loadLocalData();
+                }
+            });
+
+            final int pillIdx = i;
+            final int totalPills = entries.size();
+            pill.setOnKeyListener((v, keyCode, event) -> {
+                if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                    if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+                        focusHeaderBar();
+                        return true;
+                    } else if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                        if ("search".equals(currentType) && etGlobalSearch != null && etGlobalSearch.getVisibility() == View.VISIBLE) {
+                            etGlobalSearch.requestFocus();
+                        } else if (categoriesAdapter != null && categoriesAdapter.getItemCount() > 0) {
+                            focusCategoriesList();
+                        } else {
+                            focusChannelsList();
+                        }
+                        return true;
+                    } else if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                        if (pillIdx == 0) {
+                            focusActiveSidebarButton();
+                        } else {
+                            containerPlaylistPills.getChildAt(pillIdx - 1).requestFocus();
+                        }
+                        return true;
+                    } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                        if (pillIdx + 1 < totalPills) {
+                            containerPlaylistPills.getChildAt(pillIdx + 1).requestFocus();
+                        }
+                        return true;
+                    }
+                }
+                return false;
+            });
+
+            containerPlaylistPills.addView(pill);
         }
     }
 
@@ -5128,31 +5423,25 @@ public class MainActivity extends AppCompatActivity {
 
                 JsonObject userObj = arr.get(0).getAsJsonObject();
 
-                // 1. Restore Playlist if present
+                // 1. Restore All Playlists if present (multi-account support)
                 boolean hasRestoredPlaylist = false;
                 JsonArray playlists = userObj.has("playlists") && userObj.get("playlists").isJsonArray()
                         ? userObj.getAsJsonArray("playlists") : null;
                 if (playlists != null && playlists.size() > 0) {
-                    JsonObject targetPl = null;
-                    for (int i = 0; i < playlists.size(); i++) {
-                        JsonObject p = playlists.get(i).getAsJsonObject();
-                        if (p.has("server_url") && !p.get("server_url").isJsonNull() && !p.get("server_url").getAsString().isEmpty()) {
-                            targetPl = p;
-                            break;
+                    List<KeoDatabase.PlaylistItem> cloudPls = PlaylistManager.fromJsonArray(playlists);
+                    if (!cloudPls.isEmpty()) {
+                        Set<String> keepIds = new HashSet<>();
+                        for (int i = 0; i < cloudPls.size(); i++) {
+                            KeoDatabase.PlaylistItem cp = cloudPls.get(i);
+                            cp.sortOrder = i;
+                            db.savePlaylist(cp);
+                            keepIds.add(cp.id);
                         }
-                    }
-                    if (targetPl == null) targetPl = playlists.get(0).getAsJsonObject();
-
-                    final KeoDatabase.PlaylistItem pl = new KeoDatabase.PlaylistItem();
-                    pl.id = targetPl.has("id") && !targetPl.get("id").isJsonNull() ? targetPl.get("id").getAsString() : "active_xtream";
-                    pl.name = targetPl.has("name") && !targetPl.get("name").isJsonNull() ? targetPl.get("name").getAsString() : "Abonnement Xtream";
-                    pl.type = targetPl.has("type") && !targetPl.get("type").isJsonNull() ? targetPl.get("type").getAsString() : "xtream";
-                    pl.serverUrl = targetPl.has("server_url") && !targetPl.get("server_url").isJsonNull() ? targetPl.get("server_url").getAsString() : "";
-                    pl.username = targetPl.has("username") && !targetPl.get("username").isJsonNull() ? targetPl.get("username").getAsString() : "";
-                    pl.password = targetPl.has("password") && !targetPl.get("password").isJsonNull() ? targetPl.get("password").getAsString() : "";
-
-                    if (!pl.serverUrl.isEmpty()) {
-                        db.savePlaylist(pl);
+                        for (KeoDatabase.PlaylistItem existingPl : db.getAllPlaylists()) {
+                            if (existingPl != null && existingPl.id != null && !keepIds.contains(existingPl.id)) {
+                                db.deletePlaylist(existingPl.id);
+                            }
+                        }
                         hasRestoredPlaylist = true;
                     }
                 }
@@ -5219,7 +5508,8 @@ public class MainActivity extends AppCompatActivity {
                 final boolean fSyncPlaylist = hasRestoredPlaylist;
 
                 runOnUiThread(() -> {
-                    if (tvHeaderSyncInfo != null) {
+                    refreshPlaylistCacheAndPills();
+                    if (tvHeaderSyncInfo != null && db.getEnabledPlaylists().size() < 2) {
                         tvHeaderSyncInfo.setText("☁️ " + cleanIdent + " (Synchronisé)");
                     }
                     if (tvStatusBadge != null) tvStatusBadge.setText("☁️ Connecté");
@@ -5264,19 +5554,8 @@ public class MainActivity extends AppCompatActivity {
                     return;
                 }
 
-                // 1. Gather playlists
-                JsonArray plArr = new JsonArray();
-                KeoDatabase.PlaylistItem activePl = db.getActivePlaylist();
-                if (activePl != null && activePl.serverUrl != null && !activePl.serverUrl.isEmpty()) {
-                    JsonObject plObj = new JsonObject();
-                    plObj.addProperty("id", activePl.id != null ? activePl.id : "active_xtream");
-                    plObj.addProperty("name", activePl.name != null ? activePl.name : "Abonnement Xtream");
-                    plObj.addProperty("type", activePl.type != null ? activePl.type : "xtream");
-                    plObj.addProperty("server_url", activePl.serverUrl);
-                    plObj.addProperty("username", activePl.username != null ? activePl.username : "");
-                    plObj.addProperty("password", activePl.password != null ? activePl.password : "");
-                    plArr.add(plObj);
-                }
+                // 1. Gather ALL playlists (multi-account support)
+                JsonArray plArr = PlaylistManager.toJsonArray(db.getAllPlaylists());
 
                 // 2. Gather favorites (union with pending favorites so we never overwrite cloud before first sync ends)
                 Set<String> favSet = new HashSet<>(db.getFavoriteChannelIds());
@@ -5377,6 +5656,23 @@ public class MainActivity extends AppCompatActivity {
 
                 JsonObject userObj = arr.get(0).getAsJsonObject();
 
+                // 0. Import new Cloud playlists if added from /sync web portal
+                boolean playlistsAddedFromCloud = false;
+                if (userObj.has("playlists") && userObj.get("playlists").isJsonArray()) {
+                    List<KeoDatabase.PlaylistItem> cloudPls = PlaylistManager.fromJsonArray(userObj.getAsJsonArray("playlists"));
+                    List<KeoDatabase.PlaylistItem> localPls = db.getAllPlaylists();
+                    Set<String> localIds = new HashSet<>();
+                    for (KeoDatabase.PlaylistItem lp : localPls) {
+                        if (lp != null && lp.id != null) localIds.add(lp.id);
+                    }
+                    for (KeoDatabase.PlaylistItem cp : cloudPls) {
+                        if (cp != null && cp.id != null && !localIds.contains(cp.id)) {
+                            db.savePlaylist(cp);
+                            playlistsAddedFromCloud = true;
+                        }
+                    }
+                }
+
                 // 1. Merge Favorites (Union of Cloud & Local + pending)
                 Set<String> localFavSet = mergeCloudAndLocalIds(db.getFavoriteChannelIds(), db.getPendingFavoriteIds(), null);
                 List<String> cloudFavs = parseIdListFromJson(userObj, "favorites");
@@ -5440,8 +5736,12 @@ public class MainActivity extends AppCompatActivity {
 
                 final boolean fFavsChanged = favsChanged;
                 final boolean fHiddenChanged = hiddenChanged;
+                final boolean fPlaylistsAdded = playlistsAddedFromCloud;
                 runOnUiThread(() -> {
-                    if (tvHeaderSyncInfo != null) {
+                    if (fPlaylistsAdded) {
+                        refreshPlaylistCacheAndPills();
+                    }
+                    if (tvHeaderSyncInfo != null && db.getEnabledPlaylists().size() < 2) {
                         tvHeaderSyncInfo.setText("☁️ " + cleanIdent + " (Synchronisé)");
                     }
                     if (fFavsChanged && channelsAdapter != null) {
@@ -5449,7 +5749,9 @@ public class MainActivity extends AppCompatActivity {
                             item.isFav = mergedFavs.contains(item.id);
                         }
                     }
-                    if (fHiddenChanged) {
+                    if (fPlaylistsAdded) {
+                        triggerSync();
+                    } else if (fHiddenChanged) {
                         loadLocalData();
                     }
                     if (force) {
@@ -5594,7 +5896,18 @@ public class MainActivity extends AppCompatActivity {
                 dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             }
 
-            // 0. Organiser les bouquets & chaînes (Custom order & visibility)
+            // 0. Mes Offres IPTV (Multicompte Xtream & M3U)
+            final int idxPlaylists = listContainer.getChildCount();
+            List<KeoDatabase.PlaylistItem> allPls = db.getAllPlaylists();
+            int enCnt = db.getEnabledPlaylists().size();
+            listContainer.addView(createSettingsCard("📡", "Mes Offres IPTV (" + enCnt + "/" + allPls.size() + " actives)",
+                    "Ajouter, modifier, activer/désactiver ou supprimer vos abonnements Xtream & M3U", v -> {
+                        openingSubDialog[0] = true;
+                        dialog.dismiss();
+                        showPlaylistsManagerDialog(idxPlaylists);
+                    }));
+
+            // 1. Organiser les bouquets & chaînes (Custom order & visibility)
             final int idxOrganize = listContainer.getChildCount();
             listContainer.addView(createSettingsCard("📁", "Organiser les bouquets & chaînes",
                     "Réorganiser l'ordre d'affichage (▲/▼), masquer ou afficher des bouquets et chaînes", v -> {
@@ -5734,10 +6047,11 @@ public class MainActivity extends AppCompatActivity {
 
             // 8. Purge Cache
             listContainer.addView(createSettingsCard("🧹", "Vider le Cache & Resynchroniser",
-                    "Purger le cache local des chaînes et retélécharger la playlist", v -> {
+                    "Purger le cache local des chaînes et retélécharger les offres actives", v -> {
                         dialog.dismiss();
                         Toast.makeText(this, "Purge du cache...", Toast.LENGTH_SHORT).show();
                         db.purgeCache(true);
+                        refreshPlaylistCacheAndPills();
                         loadLocalData();
                         triggerSync();
                     }));
@@ -7160,7 +7474,8 @@ public class MainActivity extends AppCompatActivity {
             int vodCount = db.getChannelCount("vod");
             int seriesCount = db.getChannelCount("series");
             int favCount = db.getFavoriteCount();
-            KeoDatabase.PlaylistItem pl = db.getActivePlaylist();
+            List<KeoDatabase.PlaylistItem> allPls = db.getAllPlaylists();
+            Map<String, int[]> countsByPl = db.getChannelCountsByPlaylist();
 
             Runtime rt = Runtime.getRuntime();
             long usedMb = (rt.totalMemory() - rt.freeMemory()) / (1024 * 1024);
@@ -7173,10 +7488,15 @@ public class MainActivity extends AppCompatActivity {
             msg.append("• Films (VOD) : ").append(vodCount).append("\n");
             msg.append("• Séries : ").append(seriesCount).append("\n");
             msg.append("• Favoris enregistrés : ").append(favCount).append("\n");
-            msg.append("• Playlist active : ").append(pl != null ? pl.name : "Aucune").append("\n");
-            msg.append("• Serveur : ").append(pl != null ? pl.serverUrl : "Non configuré").append("\n");
-            msg.append("• Fin d'abonnement : ").append(pl != null ? pl.expDate : "N/A").append("\n");
-            msg.append("• Dernière synchronisation : ").append(pl != null ? pl.lastSyncAt : "Jamais").append("\n");
+            msg.append("• Offres IPTV configurées : ").append(allPls.size()).append("\n");
+            for (KeoDatabase.PlaylistItem p : allPls) {
+                int[] c = countsByPl.get(p.id);
+                msg.append("   - ").append(p.name)
+                        .append(" [").append("m3u".equalsIgnoreCase(p.type) ? "M3U" : "XTREAM").append("]")
+                        .append(p.enabled ? " ✅" : " ⏸")
+                        .append(c != null ? (" (" + c[0] + " TV, " + c[1] + " films, " + c[2] + " séries)") : "")
+                        .append("\n");
+            }
             msg.append("• Mémoire RAM : ").append(usedMb).append(" Mo / ").append(maxMb).append(" Mo\n");
 
             final boolean[] suppressRestore = new boolean[]{false};
@@ -7221,8 +7541,10 @@ public class MainActivity extends AppCompatActivity {
                             db.purgeCache(false);
                             getSharedPreferences("keotv_prefs", MODE_PRIVATE).edit().clear().apply();
                             TlsTrust.clear(MainActivity.this);
+                            selectedPlaylistFilterId = null;
                             activeChannel = null;
                             selectedCategory = null;
+                            refreshPlaylistCacheAndPills();
                             loadLocalData();
                             if (tvHeaderSyncInfo != null) tvHeaderSyncInfo.setText("Aucun compte configuré");
                             if (tvStatusBadge != null) {
@@ -7243,88 +7565,523 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void showLoginDialog() {
+        showPlaylistsManagerDialog(-1);
+    }
+
+    private void showPlaylistsManagerDialog() {
+        showPlaylistsManagerDialog(-1);
+    }
+
+    private void showPlaylistsManagerDialog(final int returnToSettingsIndex) {
         if (isFinishing() || isDestroyed()) return;
 
         try {
-            final FocusSnapshot snap = captureCurrentFocusSnapshot();
-            KeoDatabase.PlaylistItem pl = db.getActivePlaylist();
-            LinearLayout layout = new LinearLayout(this);
-            layout.setOrientation(LinearLayout.VERTICAL);
-            layout.setPadding(32, 24, 32, 24);
-
-            final EditText etUrl = new EditText(this);
-            etUrl.setHint("URL du serveur (ex: http://domaine.xyz:8080)");
-            etUrl.setText(pl != null ? pl.serverUrl : "");
-            layout.addView(etUrl);
-
-            final TextView tvHttpWarn = new TextView(this);
-            tvHttpWarn.setText("⚠️ Connexion non chiffrée (http) : votre identifiant et votre mot de passe circulent en clair sur le réseau. Utilisez https si votre fournisseur le propose.");
-            tvHttpWarn.setTextColor(0xFFFBBF24);
-            tvHttpWarn.setTextSize(11);
-            tvHttpWarn.setPadding(0, 4, 0, 8);
-            layout.addView(tvHttpWarn);
-            final Runnable updateHttpWarn = () -> {
-                String u = etUrl.getText().toString().trim().toLowerCase(Locale.ROOT);
-                tvHttpWarn.setVisibility(!u.isEmpty() && !u.startsWith("https://") ? View.VISIBLE : View.GONE);
-            };
-            updateHttpWarn.run();
-            etUrl.addTextChangedListener(new TextWatcher() {
-                @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-                @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
-                @Override public void afterTextChanged(Editable s) { updateHttpWarn.run(); }
-            });
-
-            final EditText etUser = new EditText(this);
-            etUser.setHint("Identifiant Xtream");
-            etUser.setText(pl != null ? pl.username : "");
-            layout.addView(etUser);
-
-            final EditText etPass = new EditText(this);
-            etPass.setHint("Mot de passe Xtream");
-            etPass.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-            etPass.setText(pl != null ? pl.password : "");
-            layout.addView(etPass);
-
+            final FocusSnapshot snap = returnToSettingsIndex < 0 ? captureCurrentFocusSnapshot() : null;
             final boolean[] suppressRestore = new boolean[]{false};
-            AlertDialog dialog = new AlertDialog.Builder(this)
-                    .setTitle("Configuration du Compte IPTV")
-                    .setView(layout)
-                    .setPositiveButton("Enregistrer & Synchro", (d, which) -> {
-                        String url = etUrl.getText().toString().trim();
-                        String user = etUser.getText().toString().trim();
-                        String pass = etPass.getText().toString().trim();
 
-                        if (url.isEmpty() || user.isEmpty() || pass.isEmpty()) {
-                            Toast.makeText(MainActivity.this, "Tous les champs sont requis", Toast.LENGTH_SHORT).show();
-                            return;
-                        }
+            List<KeoDatabase.PlaylistItem> playlists = db.getAllPlaylists();
+            Map<String, int[]> countsMap = db.getChannelCountsByPlaylist();
 
-                        KeoDatabase.PlaylistItem item = new KeoDatabase.PlaylistItem();
-                        item.id = "active_xtream";
-                        item.name = "Abonnement Xtream";
-                        item.type = "xtream";
-                        item.serverUrl = url;
-                        item.username = user;
-                        item.password = pass;
+            LinearLayout root = new LinearLayout(this);
+            root.setOrientation(LinearLayout.VERTICAL);
+            root.setPadding(dpToPx(20), dpToPx(18), dpToPx(20), dpToPx(16));
+            GradientDrawable rootBg = new GradientDrawable();
+            rootBg.setColor(0xFF0F172A);
+            rootBg.setCornerRadius(dpToPx(16));
+            rootBg.setStroke(dpToPx(1), 0xFF334155);
+            root.setBackground(rootBg);
 
-                        db.savePlaylist(item);
-                        updateHeaderPlaylistInfo(item);
-                        triggerSync();
-                    })
-                    .setNeutralButton("☁️ Portail Cloud", (d, which) -> {
+            // Header Row
+            LinearLayout headerRow = new LinearLayout(this);
+            headerRow.setOrientation(LinearLayout.HORIZONTAL);
+            headerRow.setGravity(Gravity.CENTER_VERTICAL);
+
+            TextView tvTitle = new TextView(this);
+            tvTitle.setText("📡 MES OFFRES IPTV (" + playlists.size() + ")");
+            tvTitle.setTextSize(16.5f);
+            tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
+            tvTitle.setTextColor(Color.WHITE);
+            headerRow.addView(tvTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+
+            final AlertDialog dialog = new AlertDialog.Builder(this).setView(root).create();
+            if (dialog.getWindow() != null) {
+                dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            }
+
+            Button btnSyncAll = createSmallActionButton("🔄 Tout synchro", 0xFF0284C7, v -> {
+                suppressRestore[0] = true;
+                dialog.dismiss();
+                triggerSync();
+            });
+            headerRow.addView(btnSyncAll);
+
+            Button btnCloud = createSmallActionButton("☁️ Cloud", 0xFF1E293B, v -> {
+                suppressRestore[0] = true;
+                dialog.dismiss();
+                showCloudSyncDialog(returnToSettingsIndex);
+            });
+            LinearLayout.LayoutParams cloudLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            cloudLp.marginStart = dpToPx(8);
+            headerRow.addView(btnCloud, cloudLp);
+            root.addView(headerRow);
+
+            TextView tvSub = new TextView(this);
+            tvSub.setText("Gérez plusieurs abonnements Xtream ou playlists M3U. Les favoris sont partagés entre toutes vos offres actives.");
+            tvSub.setTextColor(0xFF94A3B8);
+            tvSub.setTextSize(11.5f);
+            tvSub.setPadding(0, dpToPx(4), 0, dpToPx(12));
+            root.addView(tvSub);
+
+            ScrollView sv = new ScrollView(this);
+            LinearLayout listLayout = new LinearLayout(this);
+            listLayout.setOrientation(LinearLayout.VERTICAL);
+
+            if (playlists.isEmpty()) {
+                TextView emptyTv = new TextView(this);
+                emptyTv.setText("Aucune offre IPTV enregistrée pour le moment.\nAjoutez un abonnement Xtream ou une URL M3U ci-dessous, ou connectez-vous à votre compte Cloud.");
+                emptyTv.setTextColor(0xFFCBD5E1);
+                emptyTv.setTextSize(12.5f);
+                emptyTv.setPadding(dpToPx(12), dpToPx(18), dpToPx(12), dpToPx(18));
+                listLayout.addView(emptyTv);
+            } else {
+                for (final KeoDatabase.PlaylistItem pl : playlists) {
+                    int accent = PlaylistManager.parseColorSafe(pl.colorHex);
+                    boolean isM3u = "m3u".equalsIgnoreCase(pl.type);
+                    int[] c = countsMap.get(pl.id);
+
+                    LinearLayout card = new LinearLayout(this);
+                    card.setOrientation(LinearLayout.VERTICAL);
+                    card.setPadding(dpToPx(14), dpToPx(12), dpToPx(14), dpToPx(12));
+                    GradientDrawable cardBg = new GradientDrawable();
+                    cardBg.setColor(pl.enabled ? 0xFF162238 : 0xFF111827);
+                    cardBg.setCornerRadius(dpToPx(12));
+                    cardBg.setStroke(dpToPx(1), pl.enabled ? PlaylistManager.withAlpha(accent, 140) : 0xFF334155);
+                    card.setBackground(cardBg);
+
+                    // Top info row
+                    LinearLayout topInfo = new LinearLayout(this);
+                    topInfo.setOrientation(LinearLayout.HORIZONTAL);
+                    topInfo.setGravity(Gravity.CENTER_VERTICAL);
+
+                    View dot = new View(this);
+                    GradientDrawable dotBg = new GradientDrawable();
+                    dotBg.setShape(GradientDrawable.OVAL);
+                    dotBg.setColor(accent);
+                    dot.setBackground(dotBg);
+                    LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dpToPx(10), dpToPx(10));
+                    dotLp.marginEnd = dpToPx(8);
+                    topInfo.addView(dot, dotLp);
+
+                    TextView tvName = new TextView(this);
+                    tvName.setText((pl.name != null && !pl.name.isEmpty()) ? pl.name : "Offre IPTV");
+                    tvName.setTextColor(pl.enabled ? Color.WHITE : 0xFF94A3B8);
+                    tvName.setTextSize(14f);
+                    tvName.setTypeface(Typeface.DEFAULT_BOLD);
+                    topInfo.addView(tvName, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+
+                    TextView tvTypeBadge = new TextView(this);
+                    tvTypeBadge.setText(isM3u ? "M3U" : "XTREAM");
+                    tvTypeBadge.setTextColor(accent);
+                    tvTypeBadge.setTextSize(10f);
+                    tvTypeBadge.setTypeface(Typeface.DEFAULT_BOLD);
+                    tvTypeBadge.setPadding(dpToPx(6), dpToPx(2), dpToPx(6), dpToPx(2));
+                    tvTypeBadge.setBackgroundColor(PlaylistManager.withAlpha(accent, 40));
+                    topInfo.addView(tvTypeBadge);
+
+                    TextView tvStateBadge = new TextView(this);
+                    tvStateBadge.setText(pl.enabled ? "● Active" : "⏸ Désactivée");
+                    tvStateBadge.setTextColor(pl.enabled ? 0xFF34D399 : 0xFF94A3B8);
+                    tvStateBadge.setTextSize(10.5f);
+                    tvStateBadge.setTypeface(Typeface.DEFAULT_BOLD);
+                    LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    stLp.marginStart = dpToPx(8);
+                    topInfo.addView(tvStateBadge, stLp);
+                    card.addView(topInfo);
+
+                    // Details line
+                    String urlShown = isM3u ? (pl.m3uUrl != null && !pl.m3uUrl.isEmpty() ? pl.m3uUrl : pl.serverUrl) : pl.serverUrl;
+                    StringBuilder sub = new StringBuilder();
+                    sub.append(urlShown != null ? urlShown : "");
+                    if (c != null) {
+                        sub.append("  •  ").append(c[0]).append(" TV, ").append(c[1]).append(" films");
+                        if (!isM3u) sub.append(", ").append(c[2]).append(" séries");
+                    }
+                    if (!isM3u && pl.expDate != null && !pl.expDate.isEmpty()) {
+                        sub.append("  •  Exp: ").append(pl.expDate);
+                    } else if (isM3u && pl.epgUrl != null && !pl.epgUrl.isEmpty()) {
+                        sub.append("  •  EPG XMLTV configuré");
+                    }
+                    TextView tvMeta = new TextView(this);
+                    tvMeta.setText(sub.toString());
+                    tvMeta.setTextColor(0xFF94A3B8);
+                    tvMeta.setTextSize(11f);
+                    tvMeta.setMaxLines(2);
+                    tvMeta.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                    tvMeta.setPadding(0, dpToPx(4), 0, dpToPx(8));
+                    card.addView(tvMeta);
+
+                    // Actions row
+                    LinearLayout actRow = new LinearLayout(this);
+                    actRow.setOrientation(LinearLayout.HORIZONTAL);
+                    actRow.setGravity(Gravity.CENTER_VERTICAL);
+
+                    Button btnSyncOne = createSmallActionButton("🔄 Synchro", 0xFF0369A1, v -> {
                         suppressRestore[0] = true;
-                        showCloudSyncDialog();
-                    })
-                    .setNegativeButton("Annuler", null)
-                    .create();
+                        dialog.dismiss();
+                        if (!pl.enabled) {
+                            db.setPlaylistEnabled(pl.id, true);
+                        }
+                        triggerSyncSingle(pl);
+                    });
+                    actRow.addView(btnSyncOne);
+
+                    Button btnEdit = createSmallActionButton("✏️ Modifier", 0xFF1E293B, v -> {
+                        suppressRestore[0] = true;
+                        dialog.dismiss();
+                        showAddOrEditPlaylistDialog(pl, returnToSettingsIndex);
+                    });
+                    LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    mLp.marginStart = dpToPx(6);
+                    actRow.addView(btnEdit, mLp);
+
+                    Button btnToggle = createSmallActionButton(pl.enabled ? "⏸ Désactiver" : "▶ Activer", 0xFF1E293B, v -> {
+                        suppressRestore[0] = true;
+                        dialog.dismiss();
+                        db.setPlaylistEnabled(pl.id, !pl.enabled);
+                        refreshPlaylistCacheAndPills();
+                        loadLocalData();
+                        pushAccountsToCloud(false);
+                        showPlaylistsManagerDialog(returnToSettingsIndex);
+                    });
+                    actRow.addView(btnToggle, new LinearLayout.LayoutParams(mLp));
+
+                    Button btnDel = createSmallActionButton("🗑 Supprimer", 0xFF7F1D1D, v -> {
+                        new AlertDialog.Builder(MainActivity.this)
+                                .setTitle("Supprimer « " + pl.name + " » ?")
+                                .setMessage("Les chaînes et bouquets en cache de cette offre seront retirés de l'appareil.")
+                                .setPositiveButton("Supprimer", (d2, w2) -> {
+                                    suppressRestore[0] = true;
+                                    dialog.dismiss();
+                                    db.deletePlaylist(pl.id);
+                                    if (pl.id.equals(selectedPlaylistFilterId)) selectedPlaylistFilterId = null;
+                                    refreshPlaylistCacheAndPills();
+                                    loadLocalData();
+                                    pushAccountsToCloud(false);
+                                    showPlaylistsManagerDialog(returnToSettingsIndex);
+                                })
+                                .setNegativeButton("Annuler", null)
+                                .show();
+                    });
+                    actRow.addView(btnDel, new LinearLayout.LayoutParams(mLp));
+                    card.addView(actRow);
+
+                    LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    cLp.bottomMargin = dpToPx(10);
+                    listLayout.addView(card, cLp);
+                }
+            }
+
+            sv.addView(listLayout);
+            LinearLayout.LayoutParams svLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f);
+            root.addView(sv, svLp);
+
+            // Bottom Footer Buttons
+            LinearLayout footer = new LinearLayout(this);
+            footer.setOrientation(LinearLayout.HORIZONTAL);
+            footer.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams fLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            fLp.topMargin = dpToPx(10);
+
+            Button btnAdd = createSmallActionButton("➕ Ajouter une offre IPTV", 0xFF0284C7, v -> {
+                suppressRestore[0] = true;
+                dialog.dismiss();
+                showAddOrEditPlaylistDialog(null, returnToSettingsIndex);
+            });
+            footer.addView(btnAdd, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+
+            Button btnClose = createSmallActionButton("Fermer", 0xFF1E293B, v -> dialog.dismiss());
+            LinearLayout.LayoutParams clLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            clLp.marginStart = dpToPx(10);
+            footer.addView(btnClose, clLp);
+            root.addView(footer, fLp);
+
             dialog.setOnDismissListener(d -> {
-                if (!suppressRestore[0] && snap != null) {
+                if (suppressRestore[0]) return;
+                if (returnToSettingsIndex >= 0) {
+                    showSettingsDialog(returnToSettingsIndex);
+                } else if (snap != null) {
                     restoreFocusSnapshot(snap);
                 }
             });
             dialog.show();
+            if (dialog.getWindow() != null) {
+                dialog.getWindow().setLayout(
+                        Math.min(getResources().getDisplayMetrics().widthPixels - dpToPx(32), dpToPx(720)),
+                        Math.min(getResources().getDisplayMetrics().heightPixels - dpToPx(32), dpToPx(560)));
+            }
         } catch (Throwable t) {
-            Log.e(TAG, "Failed to show login dialog", t);
+            Log.e(TAG, "Failed to show playlists manager dialog", t);
+        }
+    }
+
+    private Button createSmallActionButton(String text, final int bgColor, View.OnClickListener listener) {
+        final Button btn = new Button(this);
+        btn.setText(text);
+        btn.setTextColor(Color.WHITE);
+        btn.setTextSize(11f);
+        btn.setTypeface(Typeface.DEFAULT_BOLD);
+        btn.setAllCaps(false);
+        btn.setMinHeight(dpToPx(34));
+        btn.setMinimumHeight(dpToPx(34));
+        btn.setPadding(dpToPx(10), dpToPx(4), dpToPx(10), dpToPx(4));
+        btn.setFocusable(true);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(bgColor);
+        bg.setCornerRadius(dpToPx(8));
+        bg.setStroke(dpToPx(1), 0xFF334155);
+        btn.setBackground(bg);
+        btn.setOnFocusChangeListener((v, hasFocus) -> {
+            GradientDrawable d = (GradientDrawable) v.getBackground();
+            d.setStroke(dpToPx(hasFocus ? 2 : 1), hasFocus ? Color.WHITE : 0xFF334155);
+        });
+        btn.setOnClickListener(listener);
+        return btn;
+    }
+
+    private void showAddOrEditPlaylistDialog(final KeoDatabase.PlaylistItem existing, final int returnToSettingsIndex) {
+        if (isFinishing() || isDestroyed()) return;
+        try {
+            final boolean isEdit = (existing != null);
+            final String[] selectedType = new String[]{(isEdit && "m3u".equalsIgnoreCase(existing.type)) ? "m3u" : "xtream"};
+            final String[] selectedColor = new String[]{isEdit && existing.colorHex != null
+                    ? existing.colorHex : PlaylistManager.pickNextColor(db.getAllPlaylists())};
+            final boolean[] suppressReturn = new boolean[]{false};
+
+            ScrollView sv = new ScrollView(this);
+            LinearLayout layout = new LinearLayout(this);
+            layout.setOrientation(LinearLayout.VERTICAL);
+            layout.setPadding(dpToPx(22), dpToPx(18), dpToPx(22), dpToPx(16));
+            GradientDrawable rootBg = new GradientDrawable();
+            rootBg.setColor(0xFF0F172A);
+            rootBg.setCornerRadius(dpToPx(14));
+            layout.setBackground(rootBg);
+            sv.addView(layout);
+
+            // Type toggle row: Xtream Codes vs Playlist M3U
+            LinearLayout typeRow = new LinearLayout(this);
+            typeRow.setOrientation(LinearLayout.HORIZONTAL);
+            final Button btnTypeXtream = createSmallActionButton("📡 Xtream Codes", 0xFF0284C7, null);
+            final Button btnTypeM3u = createSmallActionButton("🔗 Playlist M3U (URL)", 0xFF1E293B, null);
+            LinearLayout.LayoutParams tLp1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            tLp1.marginEnd = dpToPx(6);
+            LinearLayout.LayoutParams tLp2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            typeRow.addView(btnTypeXtream, tLp1);
+            typeRow.addView(btnTypeM3u, tLp2);
+            layout.addView(typeRow);
+
+            final EditText etName = new EditText(this);
+            etName.setHint("Nom de l'offre (ex: Offre Maison, Backup Sport)");
+            etName.setText(isEdit && existing.name != null ? existing.name : "");
+            etName.setTextColor(Color.WHITE);
+            etName.setHintTextColor(0xFF94A3B8);
+            etName.setTextSize(13f);
+            layout.addView(etName);
+
+            // Color swatch picker
+            TextView tvColorLbl = new TextView(this);
+            tvColorLbl.setText("Couleur d'identification :");
+            tvColorLbl.setTextColor(0xFF94A3B8);
+            tvColorLbl.setTextSize(11f);
+            tvColorLbl.setPadding(0, dpToPx(8), 0, dpToPx(4));
+            layout.addView(tvColorLbl);
+
+            LinearLayout colorRow = new LinearLayout(this);
+            colorRow.setOrientation(LinearLayout.HORIZONTAL);
+            final List<View> swatchViews = new ArrayList<>();
+            for (final String hex : PlaylistManager.PALETTE) {
+                final View swatch = new View(this);
+                swatch.setFocusable(true);
+                swatch.setClickable(true);
+                final int cInt = PlaylistManager.parseColorSafe(hex);
+                GradientDrawable swBg = new GradientDrawable();
+                swBg.setShape(GradientDrawable.OVAL);
+                swBg.setColor(cInt);
+                swBg.setStroke(dpToPx(hex.equalsIgnoreCase(selectedColor[0]) ? 3 : 1),
+                        hex.equalsIgnoreCase(selectedColor[0]) ? Color.WHITE : 0xFF334155);
+                swatch.setBackground(swBg);
+                swatch.setTag(hex);
+                LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(dpToPx(26), dpToPx(26));
+                sLp.marginEnd = dpToPx(10);
+                swatch.setOnClickListener(v -> {
+                    selectedColor[0] = hex;
+                    for (View svItem : swatchViews) {
+                        boolean sel = hex.equalsIgnoreCase((String) svItem.getTag());
+                        GradientDrawable d = (GradientDrawable) svItem.getBackground();
+                        d.setStroke(dpToPx(sel ? 3 : 1), sel ? Color.WHITE : 0xFF334155);
+                    }
+                });
+                swatch.setOnFocusChangeListener((v, hasFocus) -> {
+                    boolean sel = hex.equalsIgnoreCase(selectedColor[0]);
+                    GradientDrawable d = (GradientDrawable) v.getBackground();
+                    d.setStroke(dpToPx(hasFocus || sel ? 3 : 1), (hasFocus || sel) ? Color.WHITE : 0xFF334155);
+                });
+                swatchViews.add(swatch);
+                colorRow.addView(swatch, sLp);
+            }
+            layout.addView(colorRow);
+
+            // Xtream fields container
+            final LinearLayout xtreamContainer = new LinearLayout(this);
+            xtreamContainer.setOrientation(LinearLayout.VERTICAL);
+
+            final EditText etUrl = new EditText(this);
+            etUrl.setHint("URL du serveur (ex: http://domaine.xyz:8080)");
+            etUrl.setText(isEdit && existing.serverUrl != null && !"m3u".equalsIgnoreCase(existing.type) ? existing.serverUrl : "");
+            etUrl.setTextColor(Color.WHITE);
+            etUrl.setHintTextColor(0xFF94A3B8);
+            etUrl.setTextSize(13f);
+            xtreamContainer.addView(etUrl);
+
+            final EditText etUser = new EditText(this);
+            etUser.setHint("Identifiant Xtream");
+            etUser.setText(isEdit && existing.username != null ? existing.username : "");
+            etUser.setTextColor(Color.WHITE);
+            etUser.setHintTextColor(0xFF94A3B8);
+            etUser.setTextSize(13f);
+            xtreamContainer.addView(etUser);
+
+            final EditText etPass = new EditText(this);
+            etPass.setHint("Mot de passe Xtream");
+            etPass.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+            etPass.setText(isEdit && existing.password != null ? existing.password : "");
+            etPass.setTextColor(Color.WHITE);
+            etPass.setHintTextColor(0xFF94A3B8);
+            etPass.setTextSize(13f);
+            xtreamContainer.addView(etPass);
+            layout.addView(xtreamContainer);
+
+            // M3U fields container
+            final LinearLayout m3uContainer = new LinearLayout(this);
+            m3uContainer.setOrientation(LinearLayout.VERTICAL);
+
+            final EditText etM3uUrl = new EditText(this);
+            etM3uUrl.setHint("URL du fichier M3U (ex: https://.../playlist.m3u)");
+            String preM3u = "";
+            if (isEdit && "m3u".equalsIgnoreCase(existing.type)) {
+                preM3u = (existing.m3uUrl != null && !existing.m3uUrl.isEmpty()) ? existing.m3uUrl : (existing.serverUrl != null ? existing.serverUrl : "");
+            }
+            etM3uUrl.setText(preM3u);
+            etM3uUrl.setTextColor(Color.WHITE);
+            etM3uUrl.setHintTextColor(0xFF94A3B8);
+            etM3uUrl.setTextSize(13f);
+            m3uContainer.addView(etM3uUrl);
+
+            final EditText etEpgUrl = new EditText(this);
+            etEpgUrl.setHint("URL EPG XMLTV (facultatif)");
+            etEpgUrl.setText(isEdit && existing.epgUrl != null ? existing.epgUrl : "");
+            etEpgUrl.setTextColor(Color.WHITE);
+            etEpgUrl.setHintTextColor(0xFF94A3B8);
+            etEpgUrl.setTextSize(13f);
+            m3uContainer.addView(etEpgUrl);
+            layout.addView(m3uContainer);
+
+            // HTTP Security warning
+            final TextView tvHttpWarn = new TextView(this);
+            tvHttpWarn.setText("⚠️ Connexion non chiffrée (http) : utilisez https si votre fournisseur le propose.");
+            tvHttpWarn.setTextColor(0xFFFBBF24);
+            tvHttpWarn.setTextSize(11f);
+            tvHttpWarn.setPadding(0, dpToPx(6), 0, dpToPx(6));
+            layout.addView(tvHttpWarn);
+
+            final Runnable syncModeUi = () -> {
+                boolean isM3uMode = "m3u".equals(selectedType[0]);
+                xtreamContainer.setVisibility(isM3uMode ? View.GONE : View.VISIBLE);
+                m3uContainer.setVisibility(isM3uMode ? View.VISIBLE : View.GONE);
+                ((GradientDrawable) btnTypeXtream.getBackground()).setColor(isM3uMode ? 0xFF1E293B : 0xFF0284C7);
+                ((GradientDrawable) btnTypeM3u.getBackground()).setColor(isM3uMode ? 0xFF0284C7 : 0xFF1E293B);
+                String u = (isM3uMode ? etM3uUrl.getText() : etUrl.getText()).toString().trim().toLowerCase(Locale.ROOT);
+                tvHttpWarn.setVisibility(!u.isEmpty() && !u.startsWith("https://") ? View.VISIBLE : View.GONE);
+            };
+            syncModeUi.run();
+
+            btnTypeXtream.setOnClickListener(v -> {
+                selectedType[0] = "xtream";
+                syncModeUi.run();
+            });
+            btnTypeM3u.setOnClickListener(v -> {
+                selectedType[0] = "m3u";
+                syncModeUi.run();
+            });
+            TextWatcher httpWatcher = new TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+                @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+                @Override public void afterTextChanged(Editable s) { syncModeUi.run(); }
+            };
+            etUrl.addTextChangedListener(httpWatcher);
+            etM3uUrl.addTextChangedListener(httpWatcher);
+
+            AlertDialog dlg = new AlertDialog.Builder(this)
+                    .setTitle(isEdit ? "✏️ Modifier l'offre IPTV" : "➕ Ajouter une offre IPTV")
+                    .setView(sv)
+                    .setPositiveButton("Enregistrer & Synchro", (d, w) -> {
+                        boolean isM3uMode = "m3u".equals(selectedType[0]);
+                        String name = etName.getText().toString().trim();
+                        KeoDatabase.PlaylistItem item = new KeoDatabase.PlaylistItem();
+                        item.id = isEdit ? existing.id : (db.getAllPlaylists().isEmpty() && !isM3uMode ? "active_xtream" : PlaylistManager.generatePlaylistId());
+                        item.type = selectedType[0];
+                        item.colorHex = selectedColor[0];
+                        item.enabled = !isEdit || existing.enabled;
+                        item.sortOrder = isEdit ? existing.sortOrder : db.getAllPlaylists().size();
+
+                        if (isM3uMode) {
+                            String m3u = etM3uUrl.getText().toString().trim();
+                            if (m3u.isEmpty()) {
+                                Toast.makeText(MainActivity.this, "L'URL M3U est requise", Toast.LENGTH_SHORT).show();
+                                return;
+                            }
+                            item.name = name.isEmpty() ? "Playlist M3U" : name;
+                            item.serverUrl = m3u;
+                            item.m3uUrl = m3u;
+                            item.epgUrl = etEpgUrl.getText().toString().trim();
+                            item.username = "";
+                            item.password = "";
+                        } else {
+                            String url = etUrl.getText().toString().trim();
+                            String user = etUser.getText().toString().trim();
+                            String pass = etPass.getText().toString().trim();
+                            if (url.isEmpty() || user.isEmpty() || pass.isEmpty()) {
+                                Toast.makeText(MainActivity.this, "Serveur, identifiant et mot de passe requis", Toast.LENGTH_SHORT).show();
+                                return;
+                            }
+                            item.name = name.isEmpty() ? "Abonnement Xtream" : name;
+                            item.serverUrl = url;
+                            item.username = user;
+                            item.password = pass;
+                        }
+
+                        suppressReturn[0] = true;
+                        db.savePlaylist(item);
+                        refreshPlaylistCacheAndPills();
+                        pushAccountsToCloud(false);
+                        triggerSyncSingle(item);
+                    })
+                    .setNegativeButton("Retour", null)
+                    .create();
+            dlg.setOnDismissListener(d -> {
+                if (!suppressReturn[0]) {
+                    showPlaylistsManagerDialog(returnToSettingsIndex);
+                }
+            });
+            dlg.show();
+        } catch (Throwable t) {
+            Log.e(TAG, "Failed to show add/edit playlist dialog", t);
         }
     }
 
@@ -7453,6 +8210,21 @@ public class MainActivity extends AppCompatActivity {
             holder.tvName.setText(formatCategoryNameWithIcon(item.name, item.type));
             holder.tvCount.setText(String.valueOf(item.count));
             holder.itemView.setSelected(selectedPos == position);
+            if (holder.dotPlaylist != null) {
+                KeoDatabase.PlaylistItem pl = (item.playlistId != null) ? playlistLookup.get(item.playlistId) : null;
+                boolean showDot = enabledPlaylistsCount >= 2 && selectedPlaylistFilterId == null
+                        && pl != null && !"grp_favs".equals(item.id)
+                        && !"cat_vod_for_you".equals(item.id) && !"cat_series_for_you".equals(item.id);
+                if (showDot) {
+                    holder.dotPlaylist.setVisibility(View.VISIBLE);
+                    GradientDrawable d = new GradientDrawable();
+                    d.setShape(GradientDrawable.OVAL);
+                    d.setColor(PlaylistManager.parseColorSafe(pl.colorHex));
+                    holder.dotPlaylist.setBackground(d);
+                } else {
+                    holder.dotPlaylist.setVisibility(View.GONE);
+                }
+            }
 
             holder.itemView.setOnClickListener(v -> {
                 int pos = holder.getBindingAdapterPosition();
@@ -7515,9 +8287,11 @@ public class MainActivity extends AppCompatActivity {
         }
 
         class ViewHolder extends RecyclerView.ViewHolder {
+            View dotPlaylist;
             TextView tvName, tvCount;
             ViewHolder(View v) {
                 super(v);
+                dotPlaylist = v.findViewById(R.id.view_category_playlist_dot);
                 tvName = v.findViewById(R.id.tv_category_name);
                 tvCount = v.findViewById(R.id.tv_category_count);
             }
@@ -7780,6 +8554,26 @@ public class MainActivity extends AppCompatActivity {
                     holder.tvRes.setBackgroundColor(0xFF1E293B);
                 }
 
+                // Multi-offer source badge
+                if (holder.tvSourceBadge != null) {
+                    KeoDatabase.PlaylistItem srcPl = (item.playlistId != null) ? playlistLookup.get(item.playlistId) : null;
+                    boolean showBadge = enabledPlaylistsCount >= 2 && srcPl != null
+                            && (selectedPlaylistFilterId == null || "favs".equals(currentType) || "search".equals(currentType));
+                    if (showBadge) {
+                        int accent = PlaylistManager.parseColorSafe(srcPl.colorHex);
+                        holder.tvSourceBadge.setText("● " + srcPl.name);
+                        holder.tvSourceBadge.setTextColor(accent);
+                        GradientDrawable b = new GradientDrawable();
+                        b.setColor(PlaylistManager.withAlpha(accent, 38));
+                        b.setCornerRadius(dpToPx(4));
+                        b.setStroke(dpToPx(1), PlaylistManager.withAlpha(accent, 110));
+                        holder.tvSourceBadge.setBackground(b);
+                        holder.tvSourceBadge.setVisibility(View.VISIBLE);
+                    } else {
+                        holder.tvSourceBadge.setVisibility(View.GONE);
+                    }
+                }
+
                 boolean isSearchList = (getTargetRecyclerView() == recyclerSearchResults) || "search".equals(currentType);
                 boolean isLiveOrReplay = !isSearchList && ("live".equals(item.streamType) || "replay".equals(currentType));
 
@@ -7832,11 +8626,11 @@ public class MainActivity extends AppCompatActivity {
                             long nowSec = System.currentTimeMillis() / 1000L;
                             if (p != null && p.stopTimestamp > 0 && p.stopTimestamp < nowSec) {
                                 // Past program -> Launch Replay!
-                                KeoDatabase.PlaylistItem pl = db.getActivePlaylist();
-                                if (pl != null) {
+                                KeoDatabase.PlaylistItem pl = db.getPlaylistForChannel(item);
+                                if (pl != null && "xtream".equalsIgnoreCase(pl.type)) {
                                     playCatchupStream(item, p, pl);
                                 } else {
-                                    Toast.makeText(MainActivity.this, "Compte non configuré pour le replay", Toast.LENGTH_SHORT).show();
+                                    Toast.makeText(MainActivity.this, "Replay disponible uniquement sur les offres Xtream compatibles", Toast.LENGTH_SHORT).show();
                                 }
                             } else {
                                 // Current or future program -> deactivate timeline and launch live channel!
@@ -8017,7 +8811,7 @@ public class MainActivity extends AppCompatActivity {
             final boolean isVod;
 
             // Live fields
-            TextView tvNum, tvName, tvRes, tvFavStar, tvReplayBadge, tvEpg;
+            TextView tvNum, tvName, tvRes, tvSourceBadge, tvFavStar, tvReplayBadge, tvEpg;
             ImageView ivLogo;
             HorizontalScrollView layoutEpgTimeline;
             LinearLayout layoutEpgSlots;
@@ -8053,6 +8847,7 @@ public class MainActivity extends AppCompatActivity {
                     ivLogo = v.findViewById(R.id.iv_channel_logo);
                     tvName = v.findViewById(R.id.tv_channel_name);
                     tvRes = v.findViewById(R.id.tv_channel_res);
+                    tvSourceBadge = v.findViewById(R.id.tv_channel_source_badge);
                     tvFavStar = v.findViewById(R.id.tv_channel_fav_star);
                     tvReplayBadge = v.findViewById(R.id.tv_channel_replay_badge);
                     tvEpg = v.findViewById(R.id.tv_channel_epg);

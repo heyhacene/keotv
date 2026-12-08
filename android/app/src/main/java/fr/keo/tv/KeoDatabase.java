@@ -19,7 +19,7 @@ import java.util.Set;
 public class KeoDatabase extends SQLiteOpenHelper {
 
     private static final String DB_NAME = "keotv_native.db";
-    private static final int DB_VERSION = 6;
+    private static final int DB_VERSION = 7;
     private static KeoDatabase instance;
 
     public static synchronized KeoDatabase getInstance(Context context) {
@@ -75,21 +75,42 @@ public class KeoDatabase extends SQLiteOpenHelper {
         Set<String> catCols = getTableColumnsLower(db, "categories");
         ensureColIfMissing(db, catCols, "categories", "is_adult", "INTEGER DEFAULT 0");
         ensureColIfMissing(db, catCols, "categories", "is_hidden", "INTEGER DEFAULT 0");
+        ensureColIfMissing(db, catCols, "categories", "playlist_id", "TEXT DEFAULT 'active_xtream'");
+
+        Set<String> plCols = getTableColumnsLower(db, "playlists");
+        ensureColIfMissing(db, plCols, "playlists", "m3u_url", "TEXT");
+        ensureColIfMissing(db, plCols, "playlists", "epg_url", "TEXT");
+        ensureColIfMissing(db, plCols, "playlists", "color_hex", "TEXT DEFAULT '#38BDF8'");
+        ensureColIfMissing(db, plCols, "playlists", "is_enabled", "INTEGER DEFAULT 1");
+        ensureColIfMissing(db, plCols, "playlists", "sort_order", "INTEGER DEFAULT 0");
+
+        ensureColIfMissing(db, chCols, "channels", "playlist_id", "TEXT DEFAULT 'active_xtream'");
 
         try {
             db.execSQL("CREATE TABLE IF NOT EXISTS movie_actors ("
                     + "channel_id TEXT, "
                     + "actor_name TEXT, "
                     + "stream_type TEXT, "
+                    + "playlist_id TEXT DEFAULT 'active_xtream', "
                     + "PRIMARY KEY (channel_id, actor_name))");
+            Set<String> actorCols = getTableColumnsLower(db, "movie_actors");
+            ensureColIfMissing(db, actorCols, "movie_actors", "playlist_id", "TEXT DEFAULT 'active_xtream'");
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_actor_name ON movie_actors(actor_name)");
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_actor_channel ON movie_actors(channel_id)");
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_cat_playlist ON categories(playlist_id)");
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_ch_playlist ON channels(playlist_id)");
             db.execSQL("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)");
+            // Backfill legacy single-playlist rows once
             Cursor sc = null;
             boolean alreadyCleaned = false;
+            boolean alreadyBackfilledPl = false;
             try {
-                sc = db.rawQuery("SELECT value FROM settings WHERE key = 'clean_polluted_actors_v6'", null);
-                alreadyCleaned = (sc != null && sc.moveToFirst());
+                sc = db.rawQuery("SELECT key FROM settings WHERE key IN ('clean_polluted_actors_v6', 'backfill_playlist_id_v7')", null);
+                while (sc != null && sc.moveToNext()) {
+                    String k = sc.getString(0);
+                    if ("clean_polluted_actors_v6".equals(k)) alreadyCleaned = true;
+                    if ("backfill_playlist_id_v7".equals(k)) alreadyBackfilledPl = true;
+                }
             } finally {
                 if (sc != null) try { sc.close(); } catch (Exception ignored) {}
             }
@@ -98,6 +119,25 @@ public class KeoDatabase extends SQLiteOpenHelper {
                 db.execSQL("UPDATE channels SET movie_cast = NULL, director = NULL WHERE (plot IS NULL OR plot = '') AND (movie_cast IS NOT NULL OR director IS NOT NULL)");
                 db.execSQL("INSERT OR REPLACE INTO settings (key, value) VALUES ('clean_polluted_actors_v6', '1')");
                 invalidateVodCatalogCache();
+            }
+            if (!alreadyBackfilledPl) {
+                String fallbackPlId = "active_xtream";
+                Cursor pc = null;
+                try {
+                    pc = db.rawQuery("SELECT id FROM playlists ORDER BY rowid ASC LIMIT 1", null);
+                    if (pc != null && pc.moveToFirst() && pc.getString(0) != null && !pc.getString(0).isEmpty()) {
+                        fallbackPlId = pc.getString(0);
+                    }
+                } catch (Exception ignored) {
+                } finally {
+                    if (pc != null) try { pc.close(); } catch (Exception ignored) {}
+                }
+                db.execSQL("UPDATE categories SET playlist_id = ? WHERE playlist_id IS NULL OR playlist_id = ''", new Object[]{fallbackPlId});
+                db.execSQL("UPDATE channels SET playlist_id = ? WHERE playlist_id IS NULL OR playlist_id = ''", new Object[]{fallbackPlId});
+                db.execSQL("UPDATE playlists SET color_hex = '#38BDF8' WHERE color_hex IS NULL OR color_hex = ''");
+                db.execSQL("UPDATE playlists SET is_enabled = 1 WHERE is_enabled IS NULL");
+                db.execSQL("UPDATE playlists SET sort_order = 0 WHERE sort_order IS NULL");
+                db.execSQL("INSERT OR REPLACE INTO settings (key, value) VALUES ('backfill_playlist_id_v7', '1')");
             }
             schemaVerified = true;
         } catch (Exception e) {
@@ -147,7 +187,12 @@ public class KeoDatabase extends SQLiteOpenHelper {
                 + "username TEXT, "
                 + "password TEXT, "
                 + "exp_date TEXT, "
-                + "last_sync_at TEXT)");
+                + "last_sync_at TEXT, "
+                + "m3u_url TEXT, "
+                + "epg_url TEXT, "
+                + "color_hex TEXT DEFAULT '#38BDF8', "
+                + "is_enabled INTEGER DEFAULT 1, "
+                + "sort_order INTEGER DEFAULT 0)");
 
         db.execSQL("CREATE TABLE IF NOT EXISTS categories ("
                 + "id TEXT PRIMARY KEY, "
@@ -157,10 +202,12 @@ public class KeoDatabase extends SQLiteOpenHelper {
                 + "custom_order INTEGER DEFAULT 0, "
                 + "icon TEXT, "
                 + "is_hidden INTEGER DEFAULT 0, "
-                + "is_adult INTEGER DEFAULT 0)");
+                + "is_adult INTEGER DEFAULT 0, "
+                + "playlist_id TEXT DEFAULT 'active_xtream')");
 
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_cat_type ON categories(type)");
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_cat_order ON categories(custom_order)");
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_cat_playlist ON categories(playlist_id)");
 
         db.execSQL("CREATE TABLE IF NOT EXISTS channels ("
                 + "id TEXT PRIMARY KEY, "
@@ -183,17 +230,20 @@ public class KeoDatabase extends SQLiteOpenHelper {
                 + "plot TEXT, "
                 + "genre TEXT, "
                 + "release_date TEXT, "
-                + "rating TEXT)");
+                + "rating TEXT, "
+                + "playlist_id TEXT DEFAULT 'active_xtream')");
 
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_ch_group ON channels(group_id)");
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_ch_type ON channels(stream_type)");
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_ch_fav ON channels(is_fav)");
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_ch_name ON channels(name)");
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_ch_playlist ON channels(playlist_id)");
 
         db.execSQL("CREATE TABLE IF NOT EXISTS movie_actors ("
                 + "channel_id TEXT, "
                 + "actor_name TEXT, "
                 + "stream_type TEXT, "
+                + "playlist_id TEXT DEFAULT 'active_xtream', "
                 + "PRIMARY KEY (channel_id, actor_name))");
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_actor_name ON movie_actors(actor_name)");
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_actor_channel ON movie_actors(channel_id)");
@@ -236,6 +286,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
         public int customOrder;
         public boolean isHidden;
         public boolean isAdult;
+        public String playlistId;
 
         public CategoryItem(String id, String name, String type, int count, int customOrder) {
             this.id = id;
@@ -268,6 +319,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
         public String genre;
         public String releaseDate;
         public String rating;
+        public String playlistId;
 
         public ChannelItem() {}
     }
@@ -275,7 +327,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
     // Exclut les chaînes masquées par l'utilisateur (table hidden_channels, conservée entre les synchronisations)
     private static final String NOT_HIDDEN = " AND id NOT IN (SELECT channel_id FROM hidden_channels)";
 
-    public static final String CHANNEL_COLUMNS = "id, name, num, group_id, group_name, stream_url, stream_type, logo, is_fav, resolution, is_separator, stream_id, tv_archive, tv_archive_duration, epg_channel_id, movie_cast, director, plot, genre, release_date, rating";
+    public static final String CHANNEL_COLUMNS = "id, name, num, group_id, group_name, stream_url, stream_type, logo, is_fav, resolution, is_separator, stream_id, tv_archive, tv_archive_duration, epg_channel_id, movie_cast, director, plot, genre, release_date, rating, playlist_id";
 
     public ChannelItem cursorToChannel(Cursor c) {
         ChannelItem item = new ChannelItem();
@@ -302,6 +354,9 @@ public class KeoDatabase extends SQLiteOpenHelper {
             item.releaseDate = c.getString(19);
             item.rating = c.getString(20);
         }
+        if (c.getColumnCount() > 21) {
+            item.playlistId = c.getString(21);
+        }
         return item;
     }
 
@@ -314,28 +369,33 @@ public class KeoDatabase extends SQLiteOpenHelper {
         public String password;
         public String expDate;
         public String lastSyncAt;
+        public String m3uUrl;
+        public String epgUrl;
+        public String colorHex = "#38BDF8";
+        public boolean enabled = true;
+        public int sortOrder = 0;
     }
 
-    // Playlist queries
-    public PlaylistItem getActivePlaylist() {
-        SQLiteDatabase db = getReadableDatabase();
-        Cursor c = db.rawQuery("SELECT id, name, type, server_url, username, password, exp_date, last_sync_at FROM playlists LIMIT 1", null);
-        PlaylistItem item = null;
-        String rawPass = null;
-        if (c.moveToFirst()) {
-            item = new PlaylistItem();
-            item.id = c.getString(0);
-            item.name = c.getString(1);
-            item.type = c.getString(2);
-            item.serverUrl = c.getString(3);
-            item.username = c.getString(4);
-            rawPass = c.getString(5);
-            item.password = SecureVault.decrypt(rawPass);
-            item.expDate = c.getString(6);
-            item.lastSyncAt = c.getString(7);
+    private PlaylistItem cursorToPlaylist(Cursor c, SQLiteDatabase db) {
+        PlaylistItem item = new PlaylistItem();
+        item.id = c.getString(0);
+        item.name = c.getString(1);
+        item.type = c.getString(2);
+        item.serverUrl = c.getString(3);
+        item.username = c.getString(4);
+        String rawPass = c.getString(5);
+        item.password = SecureVault.decrypt(rawPass);
+        item.expDate = c.getString(6);
+        item.lastSyncAt = c.getString(7);
+        if (c.getColumnCount() > 8) {
+            item.m3uUrl = c.getString(8);
+            item.epgUrl = c.getString(9);
+            String col = c.getString(10);
+            item.colorHex = (col != null && !col.isEmpty()) ? col : "#38BDF8";
+            item.enabled = c.isNull(11) || c.getInt(11) == 1;
+            item.sortOrder = c.isNull(12) ? 0 : c.getInt(12);
         }
-        c.close();
-        if (item != null && rawPass != null && !rawPass.isEmpty() && !SecureVault.isEncrypted(rawPass)) {
+        if (rawPass != null && !rawPass.isEmpty() && !SecureVault.isEncrypted(rawPass) && db != null) {
             try {
                 String enc = SecureVault.encrypt(rawPass);
                 if (SecureVault.isEncrypted(enc)) {
@@ -350,10 +410,71 @@ public class KeoDatabase extends SQLiteOpenHelper {
         return item;
     }
 
+    // Playlist queries
+    public List<PlaylistItem> getAllPlaylists() {
+        List<PlaylistItem> list = new ArrayList<>();
+        SQLiteDatabase db = getReadableDatabase();
+        ensureColumnsExist(db);
+        Cursor c = null;
+        try {
+            c = db.rawQuery("SELECT id, name, type, server_url, username, password, exp_date, last_sync_at, m3u_url, epg_url, color_hex, is_enabled, sort_order FROM playlists ORDER BY sort_order ASC, rowid ASC", null);
+            while (c != null && c.moveToNext()) {
+                list.add(cursorToPlaylist(c, db));
+            }
+        } catch (Exception e) {
+            android.util.Log.w("KeoDatabase", "getAllPlaylists fallback: " + e.getMessage());
+            if (c != null) { try { c.close(); } catch (Exception ignored) {} c = null; }
+            try {
+                c = db.rawQuery("SELECT id, name, type, server_url, username, password, exp_date, last_sync_at FROM playlists ORDER BY rowid ASC", null);
+                while (c != null && c.moveToNext()) {
+                    list.add(cursorToPlaylist(c, db));
+                }
+            } catch (Exception ignored) {}
+        } finally {
+            if (c != null) try { c.close(); } catch (Exception ignored) {}
+        }
+        return list;
+    }
+
+    public List<PlaylistItem> getEnabledPlaylists() {
+        List<PlaylistItem> out = new ArrayList<>();
+        for (PlaylistItem p : getAllPlaylists()) {
+            if (p != null && p.enabled) out.add(p);
+        }
+        return out;
+    }
+
+    public PlaylistItem getPlaylistById(String playlistId) {
+        if (playlistId == null || playlistId.isEmpty()) return null;
+        for (PlaylistItem p : getAllPlaylists()) {
+            if (playlistId.equals(p.id)) return p;
+        }
+        return null;
+    }
+
+    public PlaylistItem getPlaylistForChannel(ChannelItem ch) {
+        if (ch != null && ch.playlistId != null && !ch.playlistId.isEmpty()) {
+            PlaylistItem matched = getPlaylistById(ch.playlistId);
+            if (matched != null) return matched;
+        }
+        return getActivePlaylist();
+    }
+
+    public PlaylistItem getActivePlaylist() {
+        List<PlaylistItem> all = getAllPlaylists();
+        if (all.isEmpty()) return null;
+        for (PlaylistItem p : all) {
+            if (p.enabled) return p;
+        }
+        return all.get(0);
+    }
+
     public void savePlaylist(PlaylistItem pl) {
+        if (pl == null) return;
         SQLiteDatabase db = getWritableDatabase();
+        ensureColumnsExist(db);
         ContentValues cv = new ContentValues();
-        cv.put("id", pl.id != null ? pl.id : "active_xtream");
+        cv.put("id", (pl.id != null && !pl.id.isEmpty()) ? pl.id : "active_xtream");
         cv.put("name", pl.name);
         cv.put("type", pl.type != null ? pl.type : "xtream");
         cv.put("server_url", pl.serverUrl);
@@ -361,17 +482,95 @@ public class KeoDatabase extends SQLiteOpenHelper {
         cv.put("password", SecureVault.encrypt(pl.password));
         cv.put("exp_date", pl.expDate);
         cv.put("last_sync_at", pl.lastSyncAt);
+        cv.put("m3u_url", pl.m3uUrl);
+        cv.put("epg_url", pl.epgUrl);
+        cv.put("color_hex", (pl.colorHex != null && !pl.colorHex.isEmpty()) ? pl.colorHex : "#38BDF8");
+        cv.put("is_enabled", pl.enabled ? 1 : 0);
+        cv.put("sort_order", pl.sortOrder);
         db.insertWithOnConflict("playlists", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+    }
+
+    public void setPlaylistEnabled(String playlistId, boolean enabled) {
+        if (playlistId == null || playlistId.isEmpty()) return;
+        SQLiteDatabase db = getWritableDatabase();
+        ensureColumnsExist(db);
+        ContentValues cv = new ContentValues();
+        cv.put("is_enabled", enabled ? 1 : 0);
+        db.update("playlists", cv, "id = ?", new String[]{playlistId});
+        invalidateVodCatalogCache();
+    }
+
+    public void deletePlaylist(String playlistId) {
+        if (playlistId == null || playlistId.isEmpty()) return;
+        invalidateVodCatalogCache();
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            db.execSQL("DELETE FROM playlists WHERE id = ?", new String[]{playlistId});
+            db.execSQL("DELETE FROM categories WHERE playlist_id = ?", new String[]{playlistId});
+            db.execSQL("DELETE FROM channels WHERE playlist_id = ?", new String[]{playlistId});
+            try {
+                db.execSQL("DELETE FROM movie_actors WHERE playlist_id = ?", new String[]{playlistId});
+            } catch (Exception ignored) {}
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+        invalidateVodCatalogCache();
+    }
+
+    public Map<String, int[]> getChannelCountsByPlaylist() {
+        Map<String, int[]> counts = new HashMap<>();
+        SQLiteDatabase db = getReadableDatabase();
+        Cursor c = null;
+        try {
+            c = db.rawQuery(
+                    "SELECT COALESCE(NULLIF(playlist_id, ''), 'active_xtream'), stream_type, COUNT(*) "
+                            + "FROM channels WHERE is_separator = 0 GROUP BY COALESCE(NULLIF(playlist_id, ''), 'active_xtream'), stream_type",
+                    null);
+            while (c != null && c.moveToNext()) {
+                String pid = c.getString(0);
+                String st = c.getString(1);
+                int cnt = c.getInt(2);
+                int[] arr = counts.get(pid);
+                if (arr == null) {
+                    arr = new int[3];
+                    counts.put(pid, arr);
+                }
+                if ("live".equals(st)) arr[0] = cnt;
+                else if ("vod".equals(st)) arr[1] = cnt;
+                else if ("series".equals(st)) arr[2] = cnt;
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (c != null) try { c.close(); } catch (Exception ignored) {}
+        }
+        return counts;
+    }
+
+    private void appendPlaylistFilter(StringBuilder sql, List<String> args, String colPrefix, String playlistFilterId) {
+        String p = (colPrefix != null) ? colPrefix : "";
+        if (playlistFilterId != null && !playlistFilterId.isEmpty()) {
+            sql.append(" AND ").append(p).append("playlist_id = ?");
+            args.add(playlistFilterId);
+        } else {
+            sql.append(" AND (").append(p).append("playlist_id IS NULL OR ").append(p).append("playlist_id = '' OR ")
+                    .append(p).append("playlist_id NOT IN (SELECT id FROM playlists WHERE is_enabled = 0))");
+        }
     }
 
     // Categories queries
     public List<CategoryItem> getCategories(String type, boolean includeFavs) {
+        return getCategories(type, includeFavs, null);
+    }
+
+    public List<CategoryItem> getCategories(String type, boolean includeFavs, String playlistFilterId) {
         List<CategoryItem> list = new ArrayList<>();
         SQLiteDatabase db = getReadableDatabase();
 
         // Add virtual favorites bouquet for live channels if requested
         if (includeFavs && ("live".equals(type) || type == null)) {
-            int favCount = getFavoriteCount();
+            int favCount = getFavoriteCount(null, playlistFilterId);
             if (favCount > 0) {
                 CategoryItem fav = new CategoryItem("grp_favs", "⭐ Favoris", "live", favCount, -100);
                 list.add(fav);
@@ -379,18 +578,20 @@ public class KeoDatabase extends SQLiteOpenHelper {
         }
 
         boolean isParentalLocked = "true".equals(getSetting("parental_locked", "false"));
-        String sql = "SELECT id, name, type, count, custom_order, is_hidden, is_adult FROM categories WHERE is_hidden = 0";
+        StringBuilder sql = new StringBuilder("SELECT id, name, type, count, custom_order, is_hidden, is_adult, playlist_id FROM categories WHERE is_hidden = 0");
         if (isParentalLocked) {
-            sql += " AND is_adult = 0";
+            sql.append(" AND is_adult = 0");
         }
-        String[] args = null;
+        List<String> argList = new ArrayList<>();
         if (type != null && !type.isEmpty()) {
-            sql += " AND type = ?";
-            args = new String[]{type};
+            sql.append(" AND type = ?");
+            argList.add(type);
         }
-        sql += " ORDER BY custom_order ASC";
+        appendPlaylistFilter(sql, argList, "", playlistFilterId);
+        sql.append(" ORDER BY custom_order ASC");
 
-        Cursor c = db.rawQuery(sql, args);
+        String[] args = argList.isEmpty() ? null : argList.toArray(new String[0]);
+        Cursor c = db.rawQuery(sql.toString(), args);
         while (c.moveToNext()) {
             CategoryItem item = new CategoryItem(
                     c.getString(0),
@@ -401,6 +602,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
             );
             item.isHidden = c.getInt(5) == 1;
             item.isAdult = c.getInt(6) == 1;
+            item.playlistId = c.getColumnCount() > 7 ? c.getString(7) : null;
             list.add(item);
         }
         c.close();
@@ -408,13 +610,13 @@ public class KeoDatabase extends SQLiteOpenHelper {
     }
 
     public List<CategoryItem> getCategories(String type) {
-        return getCategories(type, true);
+        return getCategories(type, true, null);
     }
 
     public List<CategoryItem> getAllCategoriesForManager(String type) {
         List<CategoryItem> list = new ArrayList<>();
         SQLiteDatabase db = getReadableDatabase();
-        String sql = "SELECT id, name, type, count, custom_order, is_hidden, is_adult FROM categories";
+        String sql = "SELECT id, name, type, count, custom_order, is_hidden, is_adult, playlist_id FROM categories";
         String[] args = null;
         if (type != null && !type.isEmpty()) {
             sql += " WHERE type = ?";
@@ -432,6 +634,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
             );
             item.isHidden = c.getInt(5) == 1;
             item.isAdult = c.getInt(6) == 1;
+            item.playlistId = c.getColumnCount() > 7 ? c.getString(7) : null;
             list.add(item);
         }
         if (c != null) c.close();
@@ -492,14 +695,26 @@ public class KeoDatabase extends SQLiteOpenHelper {
     }
 
     public int getForYouVodCount() {
-        return Math.min(50, getChannelCount("vod"));
+        return getForYouVodCount(null);
+    }
+
+    public int getForYouVodCount(String playlistFilterId) {
+        return Math.min(50, getChannelCount("vod", playlistFilterId));
     }
 
     public int getForYouSeriesCount() {
-        return Math.min(50, getChannelCount("series"));
+        return getForYouSeriesCount(null);
+    }
+
+    public int getForYouSeriesCount(String playlistFilterId) {
+        return Math.min(50, getChannelCount("series", playlistFilterId));
     }
 
     public List<ChannelItem> getForYouVod(Context context, int limit) {
+        return getForYouVod(context, limit, null);
+    }
+
+    public List<ChannelItem> getForYouVod(Context context, int limit, String playlistFilterId) {
         List<ChannelItem> list = new ArrayList<>();
         Set<String> seenIds = new HashSet<>();
 
@@ -527,7 +742,14 @@ public class KeoDatabase extends SQLiteOpenHelper {
                 for (org.json.JSONObject obj : inProgress) {
                     String url = obj.optString("url", "");
                     String title = obj.optString("title", "");
-                    Cursor c = db.rawQuery("SELECT " + CHANNEL_COLUMNS + " FROM channels WHERE stream_type = 'vod' AND (stream_url = ? OR name = ?) LIMIT 1", new String[]{url, title});
+                    StringBuilder q1 = new StringBuilder("SELECT ").append(CHANNEL_COLUMNS)
+                            .append(" FROM channels WHERE stream_type = 'vod' AND (stream_url = ? OR name = ?)");
+                    List<String> args1 = new ArrayList<>();
+                    args1.add(url);
+                    args1.add(title);
+                    appendPlaylistFilter(q1, args1, "", playlistFilterId);
+                    q1.append(" LIMIT 1");
+                    Cursor c = db.rawQuery(q1.toString(), args1.toArray(new String[0]));
                     if (c != null && c.moveToNext()) {
                         ChannelItem item = cursorToChannel(c);
                         if (seenIds.add(item.id)) {
@@ -543,7 +765,12 @@ public class KeoDatabase extends SQLiteOpenHelper {
         // 2. High-rated and recent movies from SQLite
         try {
             SQLiteDatabase db = getReadableDatabase();
-            Cursor c = db.rawQuery("SELECT " + CHANNEL_COLUMNS + " FROM channels WHERE stream_type = 'vod' AND is_separator = 0 ORDER BY rating DESC, id DESC LIMIT " + (limit * 2), null);
+            StringBuilder q2 = new StringBuilder("SELECT ").append(CHANNEL_COLUMNS)
+                    .append(" FROM channels WHERE stream_type = 'vod' AND is_separator = 0");
+            List<String> args2 = new ArrayList<>();
+            appendPlaylistFilter(q2, args2, "", playlistFilterId);
+            q2.append(" ORDER BY rating DESC, id DESC LIMIT ").append(limit * 2);
+            Cursor c = db.rawQuery(q2.toString(), args2.isEmpty() ? null : args2.toArray(new String[0]));
             while (c != null && c.moveToNext() && list.size() < limit) {
                 ChannelItem item = cursorToChannel(c);
                 if (seenIds.add(item.id)) {
@@ -557,6 +784,10 @@ public class KeoDatabase extends SQLiteOpenHelper {
     }
 
     public List<ChannelItem> getForYouSeries(Context context, int limit) {
+        return getForYouSeries(context, limit, null);
+    }
+
+    public List<ChannelItem> getForYouSeries(Context context, int limit, String playlistFilterId) {
         List<ChannelItem> list = new ArrayList<>();
         Set<String> seenIds = new HashSet<>();
 
@@ -582,7 +813,14 @@ public class KeoDatabase extends SQLiteOpenHelper {
                 SQLiteDatabase db = getReadableDatabase();
                 for (org.json.JSONObject obj : inProgress) {
                     String sId = obj.optString("seriesId", "");
-                    Cursor c = db.rawQuery("SELECT " + CHANNEL_COLUMNS + " FROM channels WHERE stream_type = 'series' AND (stream_id = ? OR id = ?) LIMIT 1", new String[]{sId, "xtream_series_" + sId});
+                    StringBuilder q1 = new StringBuilder("SELECT ").append(CHANNEL_COLUMNS)
+                            .append(" FROM channels WHERE stream_type = 'series' AND (stream_id = ? OR id = ?)");
+                    List<String> args1 = new ArrayList<>();
+                    args1.add(sId);
+                    args1.add("xtream_series_" + sId);
+                    appendPlaylistFilter(q1, args1, "", playlistFilterId);
+                    q1.append(" LIMIT 1");
+                    Cursor c = db.rawQuery(q1.toString(), args1.toArray(new String[0]));
                     if (c != null && c.moveToNext()) {
                         ChannelItem item = cursorToChannel(c);
                         if (seenIds.add(item.id)) {
@@ -598,7 +836,12 @@ public class KeoDatabase extends SQLiteOpenHelper {
         // 2. High-rated and popular series from SQLite
         try {
             SQLiteDatabase db = getReadableDatabase();
-            Cursor c = db.rawQuery("SELECT " + CHANNEL_COLUMNS + " FROM channels WHERE stream_type = 'series' AND is_separator = 0 ORDER BY rating DESC, id DESC LIMIT " + (limit * 2), null);
+            StringBuilder q2 = new StringBuilder("SELECT ").append(CHANNEL_COLUMNS)
+                    .append(" FROM channels WHERE stream_type = 'series' AND is_separator = 0");
+            List<String> args2 = new ArrayList<>();
+            appendPlaylistFilter(q2, args2, "", playlistFilterId);
+            q2.append(" ORDER BY rating DESC, id DESC LIMIT ").append(limit * 2);
+            Cursor c = db.rawQuery(q2.toString(), args2.isEmpty() ? null : args2.toArray(new String[0]));
             while (c != null && c.moveToNext() && list.size() < limit) {
                 ChannelItem item = cursorToChannel(c);
                 if (seenIds.add(item.id)) {
@@ -612,12 +855,19 @@ public class KeoDatabase extends SQLiteOpenHelper {
     }
 
     public List<CategoryItem> getReplayCategories() {
+        return getReplayCategories(null);
+    }
+
+    public List<CategoryItem> getReplayCategories(String playlistFilterId) {
         List<CategoryItem> list = new ArrayList<>();
         SQLiteDatabase db = getReadableDatabase();
-        Cursor c = db.rawQuery("SELECT c.id, c.name, c.type, count(ch.id) as cnt, c.custom_order "
+        StringBuilder sql = new StringBuilder("SELECT c.id, c.name, c.type, count(ch.id) as cnt, c.custom_order, c.playlist_id "
                 + "FROM categories c JOIN channels ch ON c.id = ch.group_id "
-                + "WHERE ch.tv_archive = 1 AND ch.is_separator = 0 "
-                + "GROUP BY c.id ORDER BY c.custom_order ASC, c.name ASC", null);
+                + "WHERE ch.tv_archive = 1 AND ch.is_separator = 0");
+        List<String> argList = new ArrayList<>();
+        appendPlaylistFilter(sql, argList, "c.", playlistFilterId);
+        sql.append(" GROUP BY c.id ORDER BY c.custom_order ASC, c.name ASC");
+        Cursor c = db.rawQuery(sql.toString(), argList.isEmpty() ? null : argList.toArray(new String[0]));
         while (c.moveToNext()) {
             CategoryItem item = new CategoryItem(
                     c.getString(0),
@@ -626,12 +876,13 @@ public class KeoDatabase extends SQLiteOpenHelper {
                     c.getInt(3),
                     c.getInt(4)
             );
+            item.playlistId = c.getColumnCount() > 5 ? c.getString(5) : null;
             list.add(item);
         }
         c.close();
         // Fallback: if provider does not tag tv_archive=1, display all live bouquets for Replay
         if (list.isEmpty()) {
-            return getCategories("live");
+            return getCategories("live", true, playlistFilterId);
         }
         return list;
     }
@@ -713,12 +964,28 @@ public class KeoDatabase extends SQLiteOpenHelper {
     }
 
     public List<ChannelItem> getFavoriteChannels() {
+        return getFavoriteChannels(null, null);
+    }
+
+    public List<ChannelItem> getFavoriteChannels(String typeFilter) {
+        return getFavoriteChannels(typeFilter, null);
+    }
+
+    public List<ChannelItem> getFavoriteChannels(String typeFilter, String playlistFilterId) {
         List<ChannelItem> list = new ArrayList<>();
         SQLiteDatabase db = getReadableDatabase();
         Cursor c = null;
         try {
-            c = db.rawQuery("SELECT " + CHANNEL_COLUMNS
-                    + " FROM channels WHERE is_fav = 1 AND is_separator = 0" + NOT_HIDDEN + " ORDER BY name ASC", null);
+            StringBuilder sql = new StringBuilder("SELECT ").append(CHANNEL_COLUMNS)
+                    .append(" FROM channels WHERE is_fav = 1 AND is_separator = 0").append(NOT_HIDDEN);
+            List<String> args = new ArrayList<>();
+            if (typeFilter != null && !typeFilter.isEmpty()) {
+                sql.append(" AND stream_type = ?");
+                args.add(typeFilter);
+            }
+            appendPlaylistFilter(sql, args, "", playlistFilterId);
+            sql.append(" ORDER BY name ASC");
+            c = db.rawQuery(sql.toString(), args.isEmpty() ? null : args.toArray(new String[0]));
             while (c != null && c.moveToNext()) {
                 list.add(cursorToChannel(c));
             }
@@ -726,7 +993,14 @@ public class KeoDatabase extends SQLiteOpenHelper {
             android.util.Log.w("KeoDatabase", "getFavoriteChannels primary failed: " + t.getMessage());
             if (c != null) { try { c.close(); } catch (Exception ignored) {} c = null; }
             try {
-                c = db.rawQuery("SELECT id, name, num, group_id, group_name, stream_url, stream_type, logo, is_fav, resolution, is_separator, stream_id, tv_archive, tv_archive_duration, epg_channel_id FROM channels WHERE is_fav = 1 AND is_separator = 0 ORDER BY name ASC", null);
+                String sql2 = "SELECT id, name, num, group_id, group_name, stream_url, stream_type, logo, is_fav, resolution, is_separator, stream_id, tv_archive, tv_archive_duration, epg_channel_id FROM channels WHERE is_fav = 1 AND is_separator = 0";
+                String[] args2 = null;
+                if (typeFilter != null && !typeFilter.isEmpty()) {
+                    sql2 += " AND stream_type = ?";
+                    args2 = new String[]{typeFilter};
+                }
+                sql2 += " ORDER BY name ASC";
+                c = db.rawQuery(sql2, args2);
                 while (c != null && c.moveToNext()) {
                     list.add(cursorToChannel(c));
                 }
@@ -741,53 +1015,24 @@ public class KeoDatabase extends SQLiteOpenHelper {
         return list;
     }
 
-    public List<ChannelItem> getFavoriteChannels(String typeFilter) {
-        if (typeFilter == null || typeFilter.isEmpty()) {
-            return getFavoriteChannels();
-        }
-        List<ChannelItem> list = new ArrayList<>();
-        SQLiteDatabase db = getReadableDatabase();
-        Cursor c = null;
-        try {
-            c = db.rawQuery("SELECT " + CHANNEL_COLUMNS
-                    + " FROM channels WHERE is_fav = 1 AND is_separator = 0 AND stream_type = ?" + NOT_HIDDEN + " ORDER BY name ASC", new String[]{typeFilter});
-            while (c != null && c.moveToNext()) {
-                list.add(cursorToChannel(c));
-            }
-        } catch (Throwable t) {
-            android.util.Log.w("KeoDatabase", "getFavoriteChannels filter primary failed: " + t.getMessage());
-            if (c != null) { try { c.close(); } catch (Exception ignored) {} c = null; }
-            try {
-                c = db.rawQuery("SELECT id, name, num, group_id, group_name, stream_url, stream_type, logo, is_fav, resolution, is_separator, stream_id, tv_archive, tv_archive_duration, epg_channel_id FROM channels WHERE is_fav = 1 AND is_separator = 0 AND stream_type = ? ORDER BY name ASC", new String[]{typeFilter});
-                while (c != null && c.moveToNext()) {
-                    list.add(cursorToChannel(c));
-                }
-            } catch (Throwable t2) {
-                android.util.Log.e("KeoDatabase", "getFavoriteChannels filter fallback failed: " + t2.getMessage());
-            }
-        } finally {
-            if (c != null) {
-                try { c.close(); } catch (Exception ignored) {}
-            }
-        }
-        return list;
-    }
-
     public int getFavoriteCount() {
-        SQLiteDatabase db = getReadableDatabase();
-        Cursor c = db.rawQuery("SELECT COUNT(*) FROM channels WHERE is_fav = 1 AND is_separator = 0" + NOT_HIDDEN, null);
-        int cnt = 0;
-        if (c.moveToFirst()) cnt = c.getInt(0);
-        c.close();
-        return cnt;
+        return getFavoriteCount(null, null);
     }
 
     public int getFavoriteCount(String typeFilter) {
-        if (typeFilter == null || typeFilter.isEmpty()) {
-            return getFavoriteCount();
-        }
+        return getFavoriteCount(typeFilter, null);
+    }
+
+    public int getFavoriteCount(String typeFilter, String playlistFilterId) {
         SQLiteDatabase db = getReadableDatabase();
-        Cursor c = db.rawQuery("SELECT COUNT(*) FROM channels WHERE is_fav = 1 AND is_separator = 0 AND stream_type = ?" + NOT_HIDDEN, new String[]{typeFilter});
+        StringBuilder sql = new StringBuilder("SELECT COUNT(*) FROM channels WHERE is_fav = 1 AND is_separator = 0").append(NOT_HIDDEN);
+        List<String> args = new ArrayList<>();
+        if (typeFilter != null && !typeFilter.isEmpty()) {
+            sql.append(" AND stream_type = ?");
+            args.add(typeFilter);
+        }
+        appendPlaylistFilter(sql, args, "", playlistFilterId);
+        Cursor c = db.rawQuery(sql.toString(), args.isEmpty() ? null : args.toArray(new String[0]));
         int cnt = 0;
         if (c.moveToFirst()) cnt = c.getInt(0);
         c.close();
@@ -1094,6 +1339,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
 
     public static class VodCatalogEntry {
         public final String id;
+        public final String playlistId;
         public final String streamType;
         public final String rawName;
         public final String cleanTitle;
@@ -1108,7 +1354,12 @@ public class KeoDatabase extends SQLiteOpenHelper {
         public final int langPriority;
 
         public VodCatalogEntry(String id, String streamType, String rawName, String cast, String director, String releaseDate) {
+            this(id, "active_xtream", streamType, rawName, cast, director, releaseDate);
+        }
+
+        public VodCatalogEntry(String id, String playlistId, String streamType, String rawName, String cast, String director, String releaseDate) {
             this.id = id != null ? id : "";
+            this.playlistId = (playlistId != null && !playlistId.isEmpty()) ? playlistId : "active_xtream";
             this.streamType = streamType != null ? streamType : "vod";
             this.rawName = rawName != null ? rawName : "";
             this.cleanTitle = extractCleanTitle(this.rawName);
@@ -1230,7 +1481,8 @@ public class KeoDatabase extends SQLiteOpenHelper {
             Cursor c = null;
             try {
                 c = db.rawQuery(
-                        "SELECT id, stream_type, name, movie_cast, director, release_date FROM channels WHERE is_separator = 0",
+                        "SELECT id, stream_type, name, movie_cast, director, release_date, playlist_id FROM channels "
+                                + "WHERE is_separator = 0 AND (playlist_id IS NULL OR playlist_id = '' OR playlist_id NOT IN (SELECT id FROM playlists WHERE is_enabled = 0))",
                         null
                 );
                 while (c != null && c.moveToNext()) {
@@ -1240,8 +1492,9 @@ public class KeoDatabase extends SQLiteOpenHelper {
                     String cast = c.getString(3);
                     String dir = c.getString(4);
                     String rel = c.getString(5);
+                    String plId = c.getColumnCount() > 6 ? c.getString(6) : "active_xtream";
                     if (id == null || name == null) continue;
-                    VodCatalogEntry entry = new VodCatalogEntry(id, st, name, cast, dir, rel);
+                    VodCatalogEntry entry = new VodCatalogEntry(id, plId, st, name, cast, dir, rel);
                     if (!entry.normFull.isEmpty()) {
                         if ("live".equalsIgnoreCase(st)) {
                             builtLive.add(entry);
@@ -1830,7 +2083,11 @@ public class KeoDatabase extends SQLiteOpenHelper {
     }
 
     public List<ChannelItem> searchChannels(String query, String streamType) {
-        List<ChannelItem> res = searchChannelsRaw(query, streamType);
+        return searchChannels(query, streamType, null);
+    }
+
+    public List<ChannelItem> searchChannels(String query, String streamType, String playlistFilterId) {
+        List<ChannelItem> res = searchChannelsRaw(query, streamType, playlistFilterId);
         try {
             Set<String> hidden = getHiddenChannelIds();
             if (res != null && !hidden.isEmpty()) {
@@ -1845,7 +2102,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
         return res;
     }
 
-    private List<ChannelItem> searchChannelsRaw(String query, String streamType) {
+    private List<ChannelItem> searchChannelsRaw(String query, String streamType, String playlistFilterId) {
         List<ChannelItem> list = new ArrayList<>();
         if (query == null) return list;
         String trimmed = query.replace('\u00A0', ' ').trim();
@@ -1861,6 +2118,8 @@ public class KeoDatabase extends SQLiteOpenHelper {
                 || "live".equalsIgnoreCase(streamType));
         final boolean filterVodByType = (streamType != null && !streamType.isEmpty() && !"all".equalsIgnoreCase(streamType));
 
+        final boolean filterByPlaylist = (playlistFilterId != null && !playlistFilterId.isEmpty());
+
         ensureVodCatalogIndex();
 
         // 1. Scan in-memory VOD & Series catalog (100% coverage, zero SQL LIMIT truncation)
@@ -1872,6 +2131,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
             if (catalog != null) {
                 for (VodCatalogEntry e : catalog) {
                     if (filterVodByType && !streamType.equalsIgnoreCase(e.streamType)) continue;
+                    if (filterByPlaylist && !playlistFilterId.equals(e.playlistId)) continue;
                     int tier = 99;
                     if (e.normFull.equals(qNorm) || e.normNoArt.equals(qNorm)
                             || (!e.normBase.isEmpty() && (e.normBase.equals(qNorm) || e.normBaseNoArt.equals(qNorm)))) {
@@ -1925,6 +2185,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
             if (liveCat != null && !liveCat.isEmpty()) {
                 List<VodCatalogEntry> matchedLive = new ArrayList<>();
                 for (VodCatalogEntry e : liveCat) {
+                    if (filterByPlaylist && !playlistFilterId.equals(e.playlistId)) continue;
                     if (e.normFull.contains(qNorm) || (qWords.length > 1 && containsAllWordsInMetadata(e.normFull, qWords))) {
                         matchedLive.add(e);
                     }
@@ -2450,30 +2711,35 @@ public class KeoDatabase extends SQLiteOpenHelper {
 
     // High performance bulk inserts in atomic transaction with auto-schema repair
     public void bulkInsertCategories(List<CategoryItem> categories, String typeToClear) {
+        bulkInsertCategories(categories, typeToClear, "active_xtream");
+    }
+
+    public void bulkInsertCategories(List<CategoryItem> categories, String typeToClear, String playlistId) {
+        String targetPlId = (playlistId != null && !playlistId.isEmpty()) ? playlistId : "active_xtream";
         SQLiteDatabase db = getWritableDatabase();
         ensureColumnsExist(db);
         try {
-            doBulkInsertCategories(db, categories, typeToClear);
+            doBulkInsertCategories(db, categories, typeToClear, targetPlId);
         } catch (android.database.sqlite.SQLiteException e) {
             android.util.Log.e("KeoDatabase", "bulkInsertCategories failed, repairing schema: " + e.getMessage());
             try {
                 db.execSQL("DROP TABLE IF EXISTS categories");
                 onCreate(db);
-                doBulkInsertCategories(db, categories, typeToClear);
+                doBulkInsertCategories(db, categories, typeToClear, targetPlId);
             } catch (Exception retryEx) {
                 android.util.Log.e("KeoDatabase", "Retry bulkInsertCategories failed: " + retryEx.getMessage());
             }
         }
     }
 
-    private void doBulkInsertCategories(SQLiteDatabase db, List<CategoryItem> categories, String typeToClear) {
+    private void doBulkInsertCategories(SQLiteDatabase db, List<CategoryItem> categories, String typeToClear, String playlistId) {
         db.beginTransaction();
         try {
             // Read existing user customization (custom_order & is_hidden) before clearing/replacing
             Map<String, int[]> customPrefs = new HashMap<>();
             Cursor c = null;
             try {
-                c = db.rawQuery("SELECT id, custom_order, is_hidden FROM categories", null);
+                c = db.rawQuery("SELECT id, custom_order, is_hidden FROM categories WHERE playlist_id = ?", new String[]{playlistId});
                 while (c != null && c.moveToNext()) {
                     customPrefs.put(c.getString(0), new int[]{c.getInt(1), c.getInt(2)});
                 }
@@ -2483,11 +2749,12 @@ public class KeoDatabase extends SQLiteOpenHelper {
             }
 
             if (typeToClear != null && !typeToClear.isEmpty()) {
-                db.execSQL("DELETE FROM categories WHERE type = ?", new String[]{typeToClear});
+                db.execSQL("DELETE FROM categories WHERE type = ? AND playlist_id = ?",
+                        new String[]{typeToClear, playlistId});
             }
             SQLiteStatement stmt = db.compileStatement(
-                    "INSERT OR REPLACE INTO categories (id, name, type, count, custom_order, icon, is_hidden, is_adult) "
-                            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+                    "INSERT OR REPLACE INTO categories (id, name, type, count, custom_order, icon, is_hidden, is_adult, playlist_id) "
+                            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
 
             for (CategoryItem cat : categories) {
                 int order = cat.customOrder;
@@ -2499,6 +2766,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
                         hidden = p[1] == 1;
                     }
                 }
+                String catPlId = (cat.playlistId != null && !cat.playlistId.isEmpty()) ? cat.playlistId : playlistId;
                 stmt.bindString(1, cat.id);
                 stmt.bindString(2, cat.name != null ? cat.name : "");
                 stmt.bindString(3, cat.type != null ? cat.type : "live");
@@ -2507,6 +2775,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
                 stmt.bindString(6, "Tv");
                 stmt.bindLong(7, hidden ? 1 : 0);
                 stmt.bindLong(8, cat.isAdult ? 1 : 0);
+                stmt.bindString(9, catPlId);
                 stmt.executeInsert();
             }
             db.setTransactionSuccessful();
@@ -2516,15 +2785,20 @@ public class KeoDatabase extends SQLiteOpenHelper {
     }
 
     public void bulkInsertChannels(List<ChannelItem> channels, String typeToClear) {
+        bulkInsertChannels(channels, typeToClear, "active_xtream");
+    }
+
+    public void bulkInsertChannels(List<ChannelItem> channels, String typeToClear, String playlistId) {
+        String targetPlId = (playlistId != null && !playlistId.isEmpty()) ? playlistId : "active_xtream";
         invalidateVodCatalogCache();
         SQLiteDatabase db = getWritableDatabase();
         ensureColumnsExist(db);
         try {
-            doBulkInsertChannels(db, channels, typeToClear);
+            doBulkInsertChannels(db, channels, typeToClear, targetPlId);
         } catch (Throwable e) {
             android.util.Log.e("KeoDatabase", "bulkInsertChannels failed: " + e.getMessage());
             try {
-                doBaseBulkInsertChannels(db, channels, typeToClear);
+                doBaseBulkInsertChannels(db, channels, typeToClear, targetPlId);
             } catch (Throwable retryEx) {
                 android.util.Log.e("KeoDatabase", "Fallback base bulkInsertChannels failed: " + retryEx.getMessage());
             }
@@ -2532,14 +2806,14 @@ public class KeoDatabase extends SQLiteOpenHelper {
         invalidateVodCatalogCache();
     }
 
-    private void doBaseBulkInsertChannels(SQLiteDatabase db, List<ChannelItem> channels, String typeToClear) {
+    private void doBaseBulkInsertChannels(SQLiteDatabase db, List<ChannelItem> channels, String typeToClear, String playlistId) {
         db.beginTransaction();
         try {
             java.util.Set<String> existingFavIds = new java.util.HashSet<>();
             if (typeToClear != null && !typeToClear.isEmpty()) {
                 Cursor fc = null;
                 try {
-                    fc = db.rawQuery("SELECT id FROM channels WHERE is_fav = 1 AND stream_type = ?", new String[]{typeToClear});
+                    fc = db.rawQuery("SELECT id FROM channels WHERE is_fav = 1 AND stream_type = ? AND playlist_id = ?", new String[]{typeToClear, playlistId});
                     while (fc != null && fc.moveToNext()) {
                         existingFavIds.add(fc.getString(0));
                     }
@@ -2547,14 +2821,16 @@ public class KeoDatabase extends SQLiteOpenHelper {
                 } finally {
                     if (fc != null) try { fc.close(); } catch (Exception ignored) {}
                 }
-                db.execSQL("DELETE FROM channels WHERE stream_type = ?", new String[]{typeToClear});
+                db.execSQL("DELETE FROM channels WHERE stream_type = ? AND playlist_id = ?",
+                        new String[]{typeToClear, playlistId});
             }
             SQLiteStatement stmt = db.compileStatement(
-                    "INSERT OR REPLACE INTO channels (id, name, num, group_id, group_name, stream_url, stream_type, logo, is_fav, resolution, is_separator, stream_id, tv_archive, tv_archive_duration, epg_channel_id) "
-                            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+                    "INSERT OR REPLACE INTO channels (id, name, num, group_id, group_name, stream_url, stream_type, logo, is_fav, resolution, is_separator, stream_id, tv_archive, tv_archive_duration, epg_channel_id, playlist_id) "
+                            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
 
             for (ChannelItem ch : channels) {
                 boolean isFav = ch.isFav || existingFavIds.contains(ch.id);
+                String chPlId = (ch.playlistId != null && !ch.playlistId.isEmpty()) ? ch.playlistId : playlistId;
                 stmt.bindString(1, ch.id != null ? ch.id : "");
                 stmt.bindString(2, ch.name != null ? ch.name : "");
                 stmt.bindLong(3, ch.num);
@@ -2570,6 +2846,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
                 stmt.bindLong(13, ch.tvArchive);
                 stmt.bindLong(14, ch.tvArchiveDuration);
                 stmt.bindString(15, ch.epgChannelId != null ? ch.epgChannelId : "");
+                stmt.bindString(16, chPlId);
                 stmt.executeInsert();
             }
             db.setTransactionSuccessful();
@@ -2578,14 +2855,14 @@ public class KeoDatabase extends SQLiteOpenHelper {
         }
     }
 
-    private void doBulkInsertChannels(SQLiteDatabase db, List<ChannelItem> channels, String typeToClear) {
+    private void doBulkInsertChannels(SQLiteDatabase db, List<ChannelItem> channels, String typeToClear, String playlistId) {
         db.beginTransaction();
         try {
             java.util.Map<String, String[]> cachedMeta = new java.util.HashMap<>();
             if (typeToClear != null && !typeToClear.isEmpty()) {
                 Cursor mc = null;
                 try {
-                    mc = db.rawQuery("SELECT id, is_fav, movie_cast, director, plot, genre, release_date, rating FROM channels WHERE stream_type = ?", new String[]{typeToClear});
+                    mc = db.rawQuery("SELECT id, is_fav, movie_cast, director, plot, genre, release_date, rating FROM channels WHERE stream_type = ? AND playlist_id = ?", new String[]{typeToClear, playlistId});
                     while (mc != null && mc.moveToNext()) {
                         String id = mc.getString(0);
                         int isFav = mc.getInt(1);
@@ -2604,19 +2881,21 @@ public class KeoDatabase extends SQLiteOpenHelper {
                     if (mc != null) try { mc.close(); } catch (Exception ignored) {}
                 }
 
-                db.execSQL("DELETE FROM channels WHERE stream_type = ?", new String[]{typeToClear});
+                db.execSQL("DELETE FROM channels WHERE stream_type = ? AND playlist_id = ?",
+                        new String[]{typeToClear, playlistId});
                 try {
-                    db.execSQL("DELETE FROM movie_actors WHERE stream_type = ?", new String[]{typeToClear});
+                    db.execSQL("DELETE FROM movie_actors WHERE stream_type = ? AND playlist_id = ?",
+                            new String[]{typeToClear, playlistId});
                 } catch (Exception ignored) {}
             }
             SQLiteStatement stmt = db.compileStatement(
-                    "INSERT OR REPLACE INTO channels (id, name, num, group_id, group_name, stream_url, stream_type, logo, is_fav, resolution, is_separator, stream_id, tv_archive, tv_archive_duration, epg_channel_id, movie_cast, director, plot, genre, release_date, rating) "
-                            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+                    "INSERT OR REPLACE INTO channels (id, name, num, group_id, group_name, stream_url, stream_type, logo, is_fav, resolution, is_separator, stream_id, tv_archive, tv_archive_duration, epg_channel_id, movie_cast, director, plot, genre, release_date, rating, playlist_id) "
+                            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
 
             SQLiteStatement actorStmt = null;
             try {
                 actorStmt = db.compileStatement(
-                        "INSERT OR IGNORE INTO movie_actors (channel_id, actor_name, stream_type) VALUES (?, ?, ?)");
+                        "INSERT OR IGNORE INTO movie_actors (channel_id, actor_name, stream_type, playlist_id) VALUES (?, ?, ?, ?)");
             } catch (Exception ignored) {}
 
             for (ChannelItem ch : channels) {
@@ -2628,6 +2907,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
                 String genre = (ch.genre != null && !ch.genre.isEmpty()) ? ch.genre : (cached != null && cached[4] != null ? cached[4] : "");
                 String releaseDate = (ch.releaseDate != null && !ch.releaseDate.isEmpty()) ? ch.releaseDate : (cached != null && cached[5] != null ? cached[5] : "");
                 String rating = (ch.rating != null && !ch.rating.isEmpty()) ? ch.rating : (cached != null && cached[6] != null ? cached[6] : "");
+                String chPlId = (ch.playlistId != null && !ch.playlistId.isEmpty()) ? ch.playlistId : playlistId;
 
                 stmt.bindString(1, ch.id != null ? ch.id : "");
                 stmt.bindString(2, ch.name != null ? ch.name : "");
@@ -2650,6 +2930,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
                 stmt.bindString(19, genre);
                 stmt.bindString(20, releaseDate);
                 stmt.bindString(21, rating);
+                stmt.bindString(22, chPlId);
                 stmt.executeInsert();
 
                 if (actorStmt != null && !cast.trim().isEmpty()) {
@@ -2661,6 +2942,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
                                 actorStmt.bindString(1, ch.id != null ? ch.id : "");
                                 actorStmt.bindString(2, actorName);
                                 actorStmt.bindString(3, ch.streamType != null ? ch.streamType : "vod");
+                                actorStmt.bindString(4, chPlId);
                                 actorStmt.executeInsert();
                             }
                         }
@@ -2761,14 +3043,19 @@ public class KeoDatabase extends SQLiteOpenHelper {
 
     // Counts
     public int getChannelCount(String streamType) {
+        return getChannelCount(streamType, null);
+    }
+
+    public int getChannelCount(String streamType, String playlistFilterId) {
         SQLiteDatabase db = getReadableDatabase();
-        String sql = "SELECT COUNT(*) FROM channels WHERE is_separator = 0";
-        String[] args = null;
+        StringBuilder sql = new StringBuilder("SELECT COUNT(*) FROM channels WHERE is_separator = 0");
+        List<String> args = new ArrayList<>();
         if (streamType != null) {
-            sql += " AND stream_type = ?";
-            args = new String[]{streamType};
+            sql.append(" AND stream_type = ?");
+            args.add(streamType);
         }
-        Cursor c = db.rawQuery(sql, args);
+        appendPlaylistFilter(sql, args, "", playlistFilterId);
+        Cursor c = db.rawQuery(sql.toString(), args.isEmpty() ? null : args.toArray(new String[0]));
         int cnt = 0;
         if (c.moveToFirst()) cnt = c.getInt(0);
         c.close();

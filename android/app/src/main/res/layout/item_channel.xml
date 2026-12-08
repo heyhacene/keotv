@@ -95,6 +95,20 @@
                 android:background="#0F243A"
                 android:layout_marginStart="6dp" />
 
+            <TextView
+                android:id="@+id/tv_channel_source_badge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:textSize="9.5sp"
+                android:textStyle="bold"
+                android:paddingStart="5dp"
+                android:paddingEnd="5dp"
+                android:paddingTop="1dp"
+                android:paddingBottom="1dp"
+                android:layout_marginStart="6dp"
+                android:maxLines="1"
+                android:visibility="gone" />
+
         </LinearLayout>
 
         <!-- Fallback / Subtitle line for VOD / Series / simple view -->

@@ -21,8 +21,15 @@ import {
   Send,
   Trash2,
   ShieldCheck,
+  Plus,
+  Pencil,
+  ArrowUp,
+  ArrowDown,
+  Power,
+  X,
 } from 'lucide-react';
 import Link from 'next/link';
+import { PlaylistConfig } from '@/types/iptv';
 import {
   KeoUserAccount,
   loginKeoUser,
@@ -33,6 +40,13 @@ import {
   deleteKeoUserAccount,
   resetPasswordForEmail,
 } from '@/lib/supabase';
+
+const PLAYLIST_PALETTE = ['#38BDF8', '#34D399', '#F59E0B', '#A78BFA', '#FB7185', '#22D3EE'];
+
+function pickNextPaletteColor(list: PlaylistConfig[]): string {
+  const used = new Set(list.map((p) => (p.color_hex || '').toUpperCase()));
+  return PLAYLIST_PALETTE.find((c) => !used.has(c.toUpperCase())) || PLAYLIST_PALETTE[list.length % PLAYLIST_PALETTE.length];
+}
 
 export default function WebSyncDashboard() {
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
@@ -46,12 +60,39 @@ export default function WebSyncDashboard() {
   const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Form states for adding or editing Xtream/M3U playlist via web
+  const [editingPlaylistId, setEditingPlaylistId] = useState<string | null>(null);
   const [playlistType, setPlaylistType] = useState<'xtream' | 'm3u'>('xtream');
   const [serverUrl, setServerUrl] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [m3uUrl, setM3uUrl] = useState('');
-  const [playlistName, setPlaylistName] = useState('Mon Abonnement IPTV');
+  const [epgUrl, setEpgUrl] = useState('');
+  const [playlistName, setPlaylistName] = useState('');
+  const [colorHex, setColorHex] = useState<string>(PLAYLIST_PALETTE[0]);
+
+  const resetPlaylistForm = (list: PlaylistConfig[] = currentUser?.playlists || []) => {
+    setEditingPlaylistId(null);
+    setPlaylistType('xtream');
+    setServerUrl('');
+    setUsername('');
+    setPassword('');
+    setM3uUrl('');
+    setEpgUrl('');
+    setPlaylistName('');
+    setColorHex(pickNextPaletteColor(list));
+  };
+
+  const loadPlaylistIntoForm = (pl: PlaylistConfig) => {
+    setEditingPlaylistId(pl.id);
+    setPlaylistType(pl.type || 'xtream');
+    setServerUrl(pl.server_url || '');
+    setUsername(pl.username || '');
+    setPassword(pl.password || '');
+    setM3uUrl(pl.m3u_url || (pl.type === 'm3u' ? pl.server_url : '') || '');
+    setEpgUrl(pl.epg_url || '');
+    setPlaylistName(pl.name || '');
+    setColorHex(pl.color_hex || PLAYLIST_PALETTE[0]);
+  };
 
   // Check logged in user on mount
   useEffect(() => {
@@ -59,15 +100,7 @@ export default function WebSyncDashboard() {
       const active = getActiveKeoUser();
       if (active) {
         setCurrentUser(active);
-        if (active.playlists && active.playlists.length > 0) {
-          const firstPl = active.playlists[0];
-          setPlaylistType(firstPl.type || 'xtream');
-          setServerUrl(firstPl.server_url || '');
-          setUsername(firstPl.username || '');
-          setPassword(firstPl.password || '');
-          setM3uUrl(firstPl.m3u_url || '');
-          setPlaylistName(firstPl.name || 'Mon Abonnement IPTV');
-        }
+        setColorHex(pickNextPaletteColor(active.playlists || []));
       }
     }
   }, []);
@@ -87,13 +120,7 @@ export default function WebSyncDashboard() {
       setIsLoading(false);
       if (res.user) {
         setCurrentUser(res.user);
-        if (res.user.playlists && res.user.playlists.length > 0) {
-          const firstPl = res.user.playlists[0];
-          setServerUrl(firstPl.server_url || '');
-          setUsername(firstPl.username || '');
-          setPassword(firstPl.password || '');
-          setPlaylistName(firstPl.name || 'Mon Abonnement IPTV');
-        }
+        resetPlaylistForm(res.user.playlists || []);
         setStatusMessage({ type: 'success', text: `Connecté avec succès en tant que ${res.user.user_label || res.user.email || res.user.username} !` });
       } else {
         setStatusMessage({ type: 'error', text: res.error || 'Erreur lors de la connexion.' });
@@ -109,7 +136,8 @@ export default function WebSyncDashboard() {
       setIsLoading(false);
       if (res.user) {
         setCurrentUser(res.user);
-        setStatusMessage({ type: 'success', text: 'Compte créé avec succès ! Vous pouvez maintenant configurer votre playlist.' });
+        resetPlaylistForm(res.user.playlists || []);
+        setStatusMessage({ type: 'success', text: 'Compte créé avec succès ! Vous pouvez maintenant configurer vos offres IPTV.' });
       } else {
         setStatusMessage({ type: 'error', text: res.error || 'Erreur lors de la création du compte.' });
       }
@@ -132,6 +160,30 @@ export default function WebSyncDashboard() {
     }
   };
 
+  const persistPlaylists = async (nextPlaylists: PlaylistConfig[], successText: string) => {
+    if (!currentUser) return false;
+    const normalized = nextPlaylists.map((pl, idx) => ({
+      ...pl,
+      sort_order: idx,
+      enabled: pl.enabled !== false,
+      color_hex: pl.color_hex || PLAYLIST_PALETTE[idx % PLAYLIST_PALETTE.length],
+    }));
+
+    const updatedAccount: KeoUserAccount = {
+      ...currentUser,
+      playlists: normalized,
+      updated_at: new Date().toISOString(),
+    };
+
+    const ok = await saveUserCloudSync(updatedAccount);
+    setCurrentUser(updatedAccount);
+    setStatusMessage({
+      type: 'success',
+      text: ok ? successText : 'Enregistré dans votre session locale.',
+    });
+    return true;
+  };
+
   const handleSavePlaylistToAccount = async () => {
     if (!currentUser) return;
     if (playlistType === 'xtream') {
@@ -149,43 +201,87 @@ export default function WebSyncDashboard() {
     setIsLoading(true);
     setStatusMessage(null);
 
-    const updatedPlaylists = [
-      {
-        id: 'pl_user_' + Date.now(),
-        name: playlistName.trim() || (playlistType === 'xtream' ? 'Mon Abonnement Xtream' : 'Ma Playlist M3U'),
-        type: playlistType,
-        server_url: playlistType === 'xtream' ? serverUrl.trim() : m3uUrl.trim(),
-        username: playlistType === 'xtream' ? username.trim() : '',
-        password: playlistType === 'xtream' ? password.trim() : '',
-        m3u_url: playlistType === 'm3u' ? m3uUrl.trim() : '',
-        status: 'active',
-        channel_count: 0,
-        last_sync_at: new Date().toISOString(),
-      },
-    ];
+    const existingList = currentUser.playlists || [];
+    const existingItem = editingPlaylistId ? existingList.find((p) => p.id === editingPlaylistId) : undefined;
+    const newId = editingPlaylistId || (existingList.length === 0 && playlistType === 'xtream' ? 'active_xtream' : 'pl_user_' + Date.now());
 
-    const updatedAccount: KeoUserAccount = {
-      ...currentUser,
-      playlists: updatedPlaylists,
-      updated_at: new Date().toISOString(),
+    const entry: PlaylistConfig = {
+      id: newId,
+      name: playlistName.trim() || (playlistType === 'xtream' ? 'Abonnement Xtream' : 'Playlist M3U'),
+      type: playlistType,
+      server_url: playlistType === 'xtream' ? serverUrl.trim() : m3uUrl.trim(),
+      username: playlistType === 'xtream' ? username.trim() : '',
+      password: playlistType === 'xtream' ? password.trim() : '',
+      m3u_url: playlistType === 'm3u' ? m3uUrl.trim() : '',
+      epg_url: playlistType === 'm3u' ? epgUrl.trim() : '',
+      color_hex: colorHex || PLAYLIST_PALETTE[0],
+      enabled: existingItem ? existingItem.enabled !== false : true,
+      status: existingItem && existingItem.enabled === false ? 'idle' : 'active',
+      channel_count: existingItem?.channel_count || 0,
+      last_sync_at: new Date().toISOString(),
     };
 
+    const updatedPlaylists = editingPlaylistId
+      ? existingList.map((p) => (p.id === editingPlaylistId ? entry : p))
+      : [...existingList, entry];
+
     try {
-      const ok = await saveUserCloudSync(updatedAccount);
-      setCurrentUser(updatedAccount);
-      if (ok) {
-        setStatusMessage({
-          type: 'success',
-          text: 'Playlist enregistrée sur votre compte ! Vos téléviseurs et smartphones connectés recevront ces paramètres immédiatement.',
-        });
-      } else {
-        setStatusMessage({
-          type: 'success',
-          text: 'Enregistré dans votre session locale.',
-        });
-      }
+      await persistPlaylists(
+        updatedPlaylists,
+        editingPlaylistId
+          ? `Offre « ${entry.name} » mise à jour dans votre Cloud !`
+          : `Offre « ${entry.name} » ajoutée à votre compte Cloud !`
+      );
+      resetPlaylistForm(updatedPlaylists);
     } catch (err: any) {
       setStatusMessage({ type: 'error', text: err?.message || 'Erreur lors de la sauvegarde.' });
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleTogglePlaylistEnabled = async (plId: string) => {
+    if (!currentUser) return;
+    setIsLoading(true);
+    try {
+      const next = (currentUser.playlists || []).map((p) =>
+        p.id === plId ? { ...p, enabled: p.enabled === false, status: (p.enabled === false ? 'active' : 'idle') as PlaylistConfig['status'] } : p
+      );
+      await persistPlaylists(next, 'Statut de l’offre mis à jour dans le Cloud.');
+    } catch (err: any) {
+      setStatusMessage({ type: 'error', text: err?.message || 'Erreur lors de la mise à jour.' });
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleMovePlaylist = async (index: number, delta: number) => {
+    if (!currentUser) return;
+    const list = [...(currentUser.playlists || [])];
+    const target = index + delta;
+    if (target < 0 || target >= list.length) return;
+    const [item] = list.splice(index, 1);
+    list.splice(target, 0, item);
+    setIsLoading(true);
+    try {
+      await persistPlaylists(list, 'Ordre des offres mis à jour.');
+    } catch (err: any) {
+      setStatusMessage({ type: 'error', text: err?.message || 'Erreur lors du réordonnancement.' });
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleDeletePlaylist = async (pl: PlaylistConfig) => {
+    if (!currentUser) return;
+    if (!window.confirm(`Supprimer l'offre « ${pl.name} » de votre compte Cloud ?`)) return;
+    setIsLoading(true);
+    try {
+      const next = (currentUser.playlists || []).filter((p) => p.id !== pl.id);
+      if (editingPlaylistId === pl.id) resetPlaylistForm(next);
+      await persistPlaylists(next, `Offre « ${pl.name} » supprimée.`);
+    } catch (err: any) {
+      setStatusMessage({ type: 'error', text: err?.message || 'Erreur lors de la suppression.' });
     } finally {
       setIsLoading(false);
     }
@@ -204,37 +300,31 @@ export default function WebSyncDashboard() {
       ? `${window.location.origin}/playlist-demo.m3u`
       : 'https://raw.githubusercontent.com/heyhacene/keotv/main/public/playlist-demo.m3u';
 
-    const updatedPlaylists = [
-      {
-        id: 'pl_demo_test_' + Date.now(),
-        name: '📺 Chaînes Françaises & VODs (Test M3U)',
-        type: 'm3u' as const,
-        server_url: demoUrl,
-        m3u_url: demoUrl,
-        username: '',
-        password: '',
-        status: 'active' as const,
-        channel_count: 12,
-        last_sync_at: new Date().toISOString(),
-      },
-    ];
-
-    const updatedAccount: KeoUserAccount = {
-      ...currentUser,
-      playlists: updatedPlaylists,
-      updated_at: new Date().toISOString(),
+    const existingList = currentUser.playlists || [];
+    const withoutOldDemo = existingList.filter((p) => !p.id.startsWith('pl_demo_test_'));
+    const demoEntry: PlaylistConfig = {
+      id: 'pl_demo_test_' + Date.now(),
+      name: '📺 Chaînes Françaises & VODs (Test M3U)',
+      type: 'm3u',
+      server_url: demoUrl,
+      m3u_url: demoUrl,
+      epg_url: '',
+      username: '',
+      password: '',
+      color_hex: pickNextPaletteColor(withoutOldDemo),
+      enabled: true,
+      status: 'active',
+      channel_count: 12,
+      last_sync_at: new Date().toISOString(),
     };
+    const updatedPlaylists = [...withoutOldDemo, demoEntry];
 
     try {
-      await saveUserCloudSync(updatedAccount);
-      setCurrentUser(updatedAccount);
-      setPlaylistType('m3u');
-      setM3uUrl(demoUrl);
-      setPlaylistName('📺 Chaînes Françaises & VODs (Test M3U)');
-      setStatusMessage({
-        type: 'success',
-        text: 'Playlist démo France (BFM, Arte, CStar, Euronews, Films & Séries - sans CNews) injectée sur votre compte avec succès !',
-      });
+      await persistPlaylists(
+        updatedPlaylists,
+        'Playlist démo France ajoutée à vos offres sans écraser vos abonnements existants !'
+      );
+      resetPlaylistForm(updatedPlaylists);
     } catch (err: any) {
       setStatusMessage({ type: 'error', text: err?.message || 'Erreur lors de l’injection.' });
     } finally {
@@ -465,12 +555,134 @@ export default function WebSyncDashboard() {
           </div>
         )}
 
-        {/* Section 2: IPTV Playlist Configuration Form */}
+        {/* Section 2: Multi-Offer List + Add/Edit Form */}
+        {currentUser && (
+          <div className="bg-slate-900 border border-white/10 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-5">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center space-x-2 text-sky-400 font-bold text-sm uppercase tracking-wider">
+                <Tv className="w-4 h-4" />
+                <span>Vos Offres IPTV ({(currentUser.playlists || []).length})</span>
+              </div>
+              {editingPlaylistId && (
+                <button
+                  type="button"
+                  onClick={() => resetPlaylistForm(currentUser.playlists || [])}
+                  className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-300 flex items-center space-x-1"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>Annuler l’édition</span>
+                </button>
+              )}
+            </div>
+
+            {(currentUser.playlists || []).length === 0 ? (
+              <div className="p-5 rounded-2xl bg-black/40 border border-dashed border-white/10 text-xs text-slate-400 text-center">
+                Aucune offre enregistrée pour le moment. Ajoutez votre premier abonnement Xtream ou lien M3U ci-dessous.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {(currentUser.playlists || []).map((pl, idx, arr) => {
+                  const isEnabled = pl.enabled !== false;
+                  const dotColor = pl.color_hex || PLAYLIST_PALETTE[idx % PLAYLIST_PALETTE.length];
+                  const isEditing = editingPlaylistId === pl.id;
+                  return (
+                    <div
+                      key={pl.id}
+                      className={`p-4 rounded-2xl border transition flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                        isEditing
+                          ? 'bg-sky-950/30 border-sky-400/60'
+                          : isEnabled
+                          ? 'bg-black/50 border-white/10'
+                          : 'bg-black/30 border-white/5 opacity-70'
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-center flex-wrap gap-2">
+                          <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: dotColor }} />
+                          <span className="font-bold text-sm text-white truncate">{pl.name}</span>
+                          <span
+                            className="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase"
+                            style={{ color: dotColor, backgroundColor: `${dotColor}22` }}
+                          >
+                            {pl.type === 'm3u' ? 'M3U' : 'Xtream'}
+                          </span>
+                          <span
+                            className={`text-[11px] font-semibold ${
+                              isEnabled ? 'text-emerald-400' : 'text-slate-400'
+                            }`}
+                          >
+                            {isEnabled ? '● Active' : '⏸ Désactivée'}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-400 font-mono truncate">
+                          {pl.type === 'm3u' ? pl.m3u_url || pl.server_url : pl.server_url}
+                          {pl.type === 'xtream' && pl.username ? ` • ${pl.username}` : ''}
+                          {pl.type === 'm3u' && pl.epg_url ? ' • EPG XMLTV' : ''}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleMovePlaylist(idx, -1)}
+                          disabled={isLoading || idx === 0}
+                          title="Monter"
+                          className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 disabled:opacity-30"
+                        >
+                          <ArrowUp className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleMovePlaylist(idx, 1)}
+                          disabled={isLoading || idx === arr.length - 1}
+                          title="Descendre"
+                          className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 disabled:opacity-30"
+                        >
+                          <ArrowDown className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleTogglePlaylistEnabled(pl.id)}
+                          disabled={isLoading}
+                          title={isEnabled ? 'Désactiver' : 'Activer'}
+                          className="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 flex items-center space-x-1"
+                        >
+                          <Power className="w-3.5 h-3.5" />
+                          <span>{isEnabled ? 'Pause' : 'Activer'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => loadPlaylistIntoForm(pl)}
+                          disabled={isLoading}
+                          className="px-2.5 py-1.5 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 text-xs font-semibold flex items-center space-x-1"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          <span>Modifier</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeletePlaylist(pl)}
+                          disabled={isLoading}
+                          className="px-2.5 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 text-xs font-semibold flex items-center space-x-1"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Supprimer</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Section 2b: IPTV Playlist Add / Edit Form */}
         <div className="bg-slate-900 border border-white/10 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center space-x-2 text-sky-400 font-bold text-sm uppercase tracking-wider">
-              <Server className="w-4 h-4" />
-              <span>Gestion de vos Abonnements & Playlists</span>
+              {editingPlaylistId ? <Pencil className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+              <span>{editingPlaylistId ? 'Modifier l’offre sélectionnée' : 'Ajouter une offre IPTV'}</span>
             </div>
 
             {/* Type Switcher: Xtream vs M3U */}
@@ -499,19 +711,40 @@ export default function WebSyncDashboard() {
           </div>
 
           <p className="text-xs text-slate-400">
-            Saisissez vos paramètres IPTV ci-dessous. Dès que vous enregistrez, ils sont synchronisés dans votre Cloud. Sur votre TV ou smartphone, il vous suffira de vous connecter ou de cliquer sur « Rapatrier » pour les récupérer sans saisir un seul mot de passe à la télécommande !
+            Ajoutez ou modifiez vos offres Xtream ou M3U depuis votre navigateur. Toutes vos offres, leur couleur et leur état actif sont synchronisés dans votre compte Cloud pour être retrouvés sur Android TV et mobile.
           </p>
 
           <div className="grid grid-cols-1 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5">Nom de la playlist / Fournisseur</label>
-              <input
-                type="text"
-                placeholder="Ex: Mon Abonnement IPTV"
-                value={playlistName}
-                onChange={(e) => setPlaylistName(e.target.value)}
-                className="w-full bg-black/60 border border-white/10 focus:border-sky-400 text-white px-4 py-2.5 rounded-xl text-sm focus:outline-none"
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-end">
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-slate-300 mb-1.5">Nom de l’offre / Fournisseur</label>
+                <input
+                  type="text"
+                  placeholder="Ex: Offre Maison, Backup Sport..."
+                  value={playlistName}
+                  onChange={(e) => setPlaylistName(e.target.value)}
+                  className="w-full bg-black/60 border border-white/10 focus:border-sky-400 text-white px-4 py-2.5 rounded-xl text-sm focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1.5">Couleur d’identification</label>
+                <div className="flex items-center space-x-2 py-2">
+                  {PLAYLIST_PALETTE.map((hex) => {
+                    const selected = colorHex.toUpperCase() === hex.toUpperCase();
+                    return (
+                      <button
+                        key={hex}
+                        type="button"
+                        onClick={() => setColorHex(hex)}
+                        aria-label={`Couleur ${hex}`}
+                        className={`w-6 h-6 rounded-full transition ${selected ? 'ring-2 ring-white scale-110' : 'opacity-70 hover:opacity-100'}`}
+                        style={{ backgroundColor: hex }}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
             </div>
 
             {playlistType === 'xtream' ? (
@@ -563,17 +796,31 @@ export default function WebSyncDashboard() {
                 </div>
               </>
             ) : (
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                  Lien ou URL du fichier M3U / M3U8
-                </label>
-                <input
-                  type="url"
-                  placeholder="https://mon-fournisseur.com/get.php?username=...&type=m3u_plus"
-                  value={m3uUrl}
-                  onChange={(e) => setM3uUrl(e.target.value)}
-                  className="w-full bg-black/60 border border-white/10 focus:border-sky-400 text-white px-4 py-2.5 rounded-xl text-sm font-mono focus:outline-none"
-                />
+              <div className="space-y-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                    Lien ou URL du fichier M3U / M3U8
+                  </label>
+                  <input
+                    type="url"
+                    placeholder="https://mon-fournisseur.com/get.php?username=...&type=m3u_plus"
+                    value={m3uUrl}
+                    onChange={(e) => setM3uUrl(e.target.value)}
+                    className="w-full bg-black/60 border border-white/10 focus:border-sky-400 text-white px-4 py-2.5 rounded-xl text-sm font-mono focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                    URL EPG XMLTV <span className="text-slate-500 font-normal">(facultatif)</span>
+                  </label>
+                  <input
+                    type="url"
+                    placeholder="https://mon-fournisseur.com/xmltv.php?... (facultatif)"
+                    value={epgUrl}
+                    onChange={(e) => setEpgUrl(e.target.value)}
+                    className="w-full bg-black/60 border border-white/10 focus:border-sky-400 text-white px-4 py-2.5 rounded-xl text-sm font-mono focus:outline-none"
+                  />
+                </div>
               </div>
             )}
           </div>
@@ -585,7 +832,7 @@ export default function WebSyncDashboard() {
               className="text-xs text-amber-400 hover:text-amber-300 flex items-center space-x-1.5 underline underline-offset-4"
             >
               <Sparkles className="w-3.5 h-3.5" />
-              <span>Tester avec la playlist générique (12 chaînes françaises & VODs)</span>
+              <span>Ajouter la playlist démo (12 chaînes FR & VODs)</span>
             </button>
 
             <button
@@ -598,8 +845,8 @@ export default function WebSyncDashboard() {
               }
               className="w-full sm:w-auto px-6 py-3 rounded-2xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-black text-sm flex items-center justify-center space-x-2 transition disabled:opacity-50 shadow-lg shadow-sky-500/25"
             >
-              <Sparkles className="w-4 h-4" />
-              <span>Enregistrer dans mon compte Cloud</span>
+              {editingPlaylistId ? <Pencil className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+              <span>{editingPlaylistId ? 'Mettre à jour dans le Cloud' : 'Ajouter à mon compte Cloud'}</span>
             </button>
           </div>
         </div>

@@ -1,5 +1,6 @@
 package fr.keo.tv;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -89,5 +90,54 @@ public class CloudAndUpdateTest {
                 "{\"message\":\"Permission denied\"}", 403));
         assertEquals("Erreur HTTP 500", CloudSyncManager.extractSupabaseError("", 500));
         assertEquals("raw error", CloudSyncManager.extractSupabaseError("raw error", 502));
+    }
+
+    @Test
+    public void playlistManagerIdPrefixAndCloudRoundTrip() {
+        assertEquals("", PlaylistManager.idPrefixFor(null));
+        assertEquals("", PlaylistManager.idPrefixFor(""));
+        assertEquals("", PlaylistManager.idPrefixFor("active_xtream"));
+        assertEquals("pl_pl_2_", PlaylistManager.idPrefixFor("pl_2"));
+
+        assertEquals(0xFF34D399, PlaylistManager.parseColorSafe("#34D399"));
+        assertEquals(0xFF38BDF8, PlaylistManager.parseColorSafe("invalid"));
+
+        KeoDatabase.PlaylistItem p1 = new KeoDatabase.PlaylistItem();
+        p1.id = "active_xtream";
+        p1.name = "Offre Maison";
+        p1.type = "xtream";
+        p1.serverUrl = "http://maison.iptv:8080";
+        p1.username = "u1";
+        p1.password = "p1";
+        p1.colorHex = "#38BDF8";
+        p1.enabled = true;
+        p1.sortOrder = 0;
+
+        KeoDatabase.PlaylistItem p2 = new KeoDatabase.PlaylistItem();
+        p2.id = "pl_sport";
+        p2.name = "Backup Sport";
+        p2.type = "m3u";
+        p2.serverUrl = "https://sport.iptv/list.m3u";
+        p2.m3uUrl = "https://sport.iptv/list.m3u";
+        p2.epgUrl = "https://sport.iptv/epg.xml.gz";
+        p2.colorHex = "#34D399";
+        p2.enabled = false;
+        p2.sortOrder = 1;
+
+        JsonArray arr = PlaylistManager.toJsonArray(Arrays.asList(p1, p2));
+        assertEquals(2, arr.size());
+
+        List<KeoDatabase.PlaylistItem> restored = PlaylistManager.fromJsonArray(arr);
+        assertEquals(2, restored.size());
+        assertEquals("active_xtream", restored.get(0).id);
+        assertEquals("xtream", restored.get(0).type);
+        assertTrue(restored.get(0).enabled);
+
+        assertEquals("pl_sport", restored.get(1).id);
+        assertEquals("m3u", restored.get(1).type);
+        assertEquals("https://sport.iptv/list.m3u", restored.get(1).m3uUrl);
+        assertEquals("https://sport.iptv/epg.xml.gz", restored.get(1).epgUrl);
+        assertEquals("#34D399", restored.get(1).colorHex);
+        assertFalse(restored.get(1).enabled);
     }
 }

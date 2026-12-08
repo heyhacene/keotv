@@ -318,7 +318,7 @@
                 android:id="@+id/btn_header_login"
                 android:layout_width="wrap_content"
                 android:layout_height="32dp"
-                android:text="👤 Compte"
+                android:text="📡 Offres"
                 android:textColor="#FFFFFF"
                 android:textSize="11sp"
                 android:textStyle="bold"
@@ -331,6 +331,29 @@
                 android:focusable="true" />
 
         </LinearLayout>
+
+        <!-- Multi-Playlist Filter Pill Bar (visible only when >= 2 active offers) -->
+        <HorizontalScrollView
+            android:id="@+id/layout_playlist_filter_bar"
+            android:layout_width="match_parent"
+            android:layout_height="36dp"
+            android:background="#0B1220"
+            android:scrollbars="none"
+            android:fillViewport="false"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
+            android:paddingTop="4dp"
+            android:paddingBottom="4dp"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:id="@+id/container_playlist_pills"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:orientation="horizontal"
+                android:gravity="center_vertical" />
+
+        </HorizontalScrollView>
 
         <!-- Dynamic Body Area -->
         <FrameLayout

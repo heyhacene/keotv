@@ -60,6 +60,23 @@ public class XtreamClient {
 
     public void syncPlaylist(final String serverUrl, final String username, final String password,
                              final KeoDatabase db, final SyncCallback callback) {
+        KeoDatabase.PlaylistItem item = new KeoDatabase.PlaylistItem();
+        item.id = "active_xtream";
+        item.name = "Abonnement Xtream";
+        item.type = "xtream";
+        item.serverUrl = serverUrl;
+        item.username = username;
+        item.password = password;
+        item.colorHex = PlaylistManager.PALETTE[0];
+        item.enabled = true;
+        syncPlaylist(item, db, callback);
+    }
+
+    public void syncPlaylist(final KeoDatabase.PlaylistItem targetPl,
+                             final KeoDatabase db, final SyncCallback callback) {
+        final String serverUrl = targetPl != null ? targetPl.serverUrl : null;
+        final String username = targetPl != null ? targetPl.username : null;
+        final String password = targetPl != null ? targetPl.password : null;
         executor.execute(new Runnable() {
             @Override
             public void run() {
@@ -120,16 +137,26 @@ public class XtreamClient {
                         }
                     }
 
-                    // Save verified playlist info
+                    // Save verified playlist info while preserving multi-account identity
+                    String playlistId = (targetPl != null && targetPl.id != null && !targetPl.id.isEmpty())
+                            ? targetPl.id : "active_xtream";
+                    String idPrefix = PlaylistManager.idPrefixFor(playlistId);
+
                     KeoDatabase.PlaylistItem pl = new KeoDatabase.PlaylistItem();
-                    pl.id = "active_xtream";
-                    pl.name = "Abonnement Xtream";
+                    pl.id = playlistId;
+                    pl.name = (targetPl != null && targetPl.name != null && !targetPl.name.isEmpty())
+                            ? targetPl.name : "Abonnement Xtream";
                     pl.type = "xtream";
                     pl.serverUrl = server;
                     pl.username = cleanUser;
                     pl.password = cleanPass;
                     pl.expDate = expDate;
                     pl.lastSyncAt = new java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", java.util.Locale.FRANCE).format(new java.util.Date());
+                    pl.epgUrl = targetPl != null ? targetPl.epgUrl : "";
+                    pl.colorHex = (targetPl != null && targetPl.colorHex != null && !targetPl.colorHex.isEmpty())
+                            ? targetPl.colorHex : PlaylistManager.PALETTE[0];
+                    pl.enabled = targetPl == null || targetPl.enabled;
+                    pl.sortOrder = targetPl != null ? targetPl.sortOrder : 0;
                     db.savePlaylist(pl);
 
                     // 2. Fetch Live Categories
@@ -148,16 +175,17 @@ public class XtreamClient {
 
                         boolean isAdult = isAdultCategory(catName);
                         KeoDatabase.CategoryItem c = new KeoDatabase.CategoryItem(
-                                "grp_live_" + catId,
+                                idPrefix + "grp_live_" + catId,
                                 catName,
                                 "live",
                                 0,
                                 order++
                         );
                         c.isAdult = isAdult;
+                        c.playlistId = playlistId;
                         liveCategories.add(c);
                     }
-                    db.bulkInsertCategories(liveCategories, "live");
+                    db.bulkInsertCategories(liveCategories, "live", playlistId);
 
                     // 3. Fetch Live Streams
                     postProgress(callback, "Téléchargement des chaînes TV en direct...");
@@ -185,10 +213,10 @@ public class XtreamClient {
                         String streamUrlFinal = server + "/live/" + encUser + "/" + encPass + "/" + streamId + ".m3u8";
 
                         KeoDatabase.ChannelItem ch = new KeoDatabase.ChannelItem();
-                        ch.id = "xtream_live_" + streamId;
+                        ch.id = idPrefix + "xtream_live_" + streamId;
                         ch.name = name;
                         ch.num = num;
-                        ch.groupId = "grp_live_" + catId;
+                        ch.groupId = idPrefix + "grp_live_" + catId;
                         ch.groupName = "Bouquet " + catId;
                         ch.streamUrl = streamUrlFinal;
                         ch.streamType = "live";
@@ -200,10 +228,11 @@ public class XtreamClient {
                         ch.tvArchive = tvArchive;
                         ch.tvArchiveDuration = tvArchiveDuration;
                         ch.epgChannelId = epgChannelId;
+                        ch.playlistId = playlistId;
 
                         liveChannels.add(ch);
                     }
-                    db.bulkInsertChannels(liveChannels, "live");
+                    db.bulkInsertChannels(liveChannels, "live", playlistId);
 
                     final StringBuilder syncWarnings = new StringBuilder();
 
@@ -221,13 +250,14 @@ public class XtreamClient {
                             String catName = getOptString(obj, "category_name", "Films");
                             if (catId == null || catId.isEmpty()) continue;
                             KeoDatabase.CategoryItem c = new KeoDatabase.CategoryItem(
-                                    "grp_vod_" + catId,
+                                    idPrefix + "grp_vod_" + catId,
                                     catName,
                                     "vod",
                                     0,
                                     vodOrder++
                             );
                             c.isAdult = isAdultCategory(catName);
+                            c.playlistId = playlistId;
                             vodCategories.add(c);
                         }
                         postProgress(callback, "Téléchargement du catalogue Films (VOD)...");
@@ -252,10 +282,10 @@ public class XtreamClient {
                             String streamUrlFinal = server + "/movie/" + encUser + "/" + encPass + "/" + streamId + "." + ext;
 
                             KeoDatabase.ChannelItem ch = new KeoDatabase.ChannelItem();
-                            ch.id = "xtream_vod_" + streamId;
+                            ch.id = idPrefix + "xtream_vod_" + streamId;
                             ch.name = name;
                             ch.num = num;
-                            ch.groupId = "grp_vod_" + catId;
+                            ch.groupId = idPrefix + "grp_vod_" + catId;
                             ch.groupName = "Films " + catId;
                             ch.streamUrl = streamUrlFinal;
                             ch.streamType = "vod";
@@ -264,6 +294,7 @@ public class XtreamClient {
                             ch.resolution = detectResolution(name);
                             ch.isSeparator = false;
                             ch.streamId = streamId;
+                            ch.playlistId = playlistId;
 
                             String cast = getOptString(obj, "cast", "");
                             if (cast.isEmpty()) cast = getOptString(obj, "actors", "");
@@ -311,8 +342,8 @@ public class XtreamClient {
                         if (vodMovies.isEmpty()) {
                             throw new Exception("le serveur n'a renvoyé aucun film");
                         }
-                        db.bulkInsertCategories(vodCategories, "vod");
-                        db.bulkInsertChannels(vodMovies, "vod");
+                        db.bulkInsertCategories(vodCategories, "vod", playlistId);
+                        db.bulkInsertChannels(vodMovies, "vod", playlistId);
                         vodCount = vodMovies.size();
                     } catch (Throwable t) {
                         Log.e(TAG, "Erreur téléchargement VOD (Films)", t);
@@ -333,13 +364,14 @@ public class XtreamClient {
                             String catName = getOptString(obj, "category_name", "Séries");
                             if (catId == null || catId.isEmpty()) continue;
                             KeoDatabase.CategoryItem c = new KeoDatabase.CategoryItem(
-                                    "grp_series_" + catId,
+                                    idPrefix + "grp_series_" + catId,
                                     catName,
                                     "series",
                                     0,
                                     seriesOrder++
                             );
                             c.isAdult = isAdultCategory(catName);
+                            c.playlistId = playlistId;
                             seriesCategories.add(c);
                         }
                         String seriesStreamsUrl = server + "/player_api.php?username=" + encUser + "&password=" + encPass + "&action=get_series";
@@ -359,10 +391,10 @@ public class XtreamClient {
                             if (seriesId.isEmpty() || isSeparatorChannel(name)) continue;
 
                             KeoDatabase.ChannelItem ch = new KeoDatabase.ChannelItem();
-                            ch.id = "xtream_series_" + seriesId;
+                            ch.id = idPrefix + "xtream_series_" + seriesId;
                             ch.name = name;
                             ch.num = num;
-                            ch.groupId = "grp_series_" + catId;
+                            ch.groupId = idPrefix + "grp_series_" + catId;
                             ch.groupName = "Série " + catId;
                             ch.streamUrl = ""; // series episode resolver
                             ch.streamType = "series";
@@ -371,6 +403,7 @@ public class XtreamClient {
                             ch.resolution = "HD";
                             ch.isSeparator = false;
                             ch.streamId = seriesId;
+                            ch.playlistId = playlistId;
 
                             String cast = getOptString(obj, "cast", "");
                             if (cast.isEmpty()) cast = getOptString(obj, "actors", "");
@@ -416,8 +449,8 @@ public class XtreamClient {
                         if (seriesList.isEmpty()) {
                             throw new Exception("le serveur n'a renvoyé aucune série");
                         }
-                        db.bulkInsertCategories(seriesCategories, "series");
-                        db.bulkInsertChannels(seriesList, "series");
+                        db.bulkInsertCategories(seriesCategories, "series", playlistId);
+                        db.bulkInsertChannels(seriesList, "series", playlistId);
                         seriesCount = seriesList.size();
                     } catch (Throwable t) {
                         Log.e(TAG, "Erreur téléchargement Séries", t);
@@ -507,7 +540,7 @@ public class XtreamClient {
                     }
                     String encUser = URLEncoder.encode(username.trim(), "UTF-8");
                     String encPass = URLEncoder.encode(password.trim(), "UTF-8");
-                    String cleanId = vodId.replace("xtream_vod_", "");
+                    String cleanId = vodId != null ? vodId.replaceFirst("^.*xtream_vod_", "") : "";
                     String url = server + "/player_api.php?username=" + encUser + "&password=" + encPass
                             + "&action=get_vod_info&vod_id=" + cleanId;
 

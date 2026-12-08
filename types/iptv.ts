@@ -55,6 +55,10 @@ export interface PlaylistConfig {
   username?: string;
   password?: string;
   m3u_url?: string;
+  epg_url?: string;
+  color_hex?: string;
+  enabled?: boolean;
+  sort_order?: number;
   status: 'active' | 'syncing' | 'error' | 'idle';
   channel_count: number;
   live_count?: number;
