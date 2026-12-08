@@ -54,7 +54,7 @@ public final class SecureVault {
             byte[] combined = new byte[iv.length + ciphertext.length];
             System.arraycopy(iv, 0, combined, 0, iv.length);
             System.arraycopy(ciphertext, 0, combined, iv.length, ciphertext.length);
-            return ENC_PREFIX + Base64.encodeToString(combined, Base64.NO_WRAP);
+            return ENC_PREFIX + encodeBase64NoWrap(combined);
         } catch (Exception e) {
             Log.e(TAG, "Erreur chiffrement Keystore: " + e.getMessage());
             return plaintext;
@@ -66,7 +66,7 @@ public final class SecureVault {
         if (!isEncrypted(stored)) return stored;
         try {
             String b64 = stored.substring(ENC_PREFIX.length());
-            byte[] combined = Base64.decode(b64, Base64.NO_WRAP);
+            byte[] combined = decodeBase64NoWrap(b64);
             if (combined.length <= GCM_IV_BYTES) return "";
             byte[] iv = new byte[GCM_IV_BYTES];
             byte[] ciphertext = new byte[combined.length - GCM_IV_BYTES];
@@ -116,15 +116,15 @@ public final class SecureVault {
         try {
             byte[] derived = derivePbkdf2("PBKDF2WithHmacSHA256", pin, salt, 256);
             return PIN_PREFIX_SHA256
-                    + Base64.encodeToString(salt, Base64.NO_WRAP) + ":"
-                    + Base64.encodeToString(derived, Base64.NO_WRAP);
+                    + encodeBase64NoWrap(salt) + ":"
+                    + encodeBase64NoWrap(derived);
         } catch (NoSuchAlgorithmException e) {
             // Repli compatible Android 7.0 / 7.1 (API 24-25)
             try {
                 byte[] derived = derivePbkdf2("PBKDF2WithHmacSHA1", pin, salt, 160);
                 return PIN_PREFIX_SHA1
-                        + Base64.encodeToString(salt, Base64.NO_WRAP) + ":"
-                        + Base64.encodeToString(derived, Base64.NO_WRAP);
+                        + encodeBase64NoWrap(salt) + ":"
+                        + encodeBase64NoWrap(derived);
             } catch (Exception ex) {
                 throw new IllegalStateException("PBKDF2 indisponible", ex);
             }
@@ -156,10 +156,62 @@ public final class SecureVault {
     private static boolean verifyPbkdf2(String algo, String enteredPin, String payload, int keyBits) throws Exception {
         String[] parts = payload.split(":", 2);
         if (parts.length != 2) return false;
-        byte[] salt = Base64.decode(parts[0], Base64.NO_WRAP);
-        byte[] expected = Base64.decode(parts[1], Base64.NO_WRAP);
+        byte[] salt = decodeBase64NoWrap(parts[0]);
+        byte[] expected = decodeBase64NoWrap(parts[1]);
         byte[] actual = derivePbkdf2(algo, enteredPin, salt, keyBits);
         return MessageDigest.isEqual(expected, actual);
+    }
+
+    private static final char[] B64_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".toCharArray();
+
+    static String encodeBase64NoWrap(byte[] data) {
+        if (data == null || data.length == 0) return "";
+        String androidEncoded = Base64.encodeToString(data, Base64.NO_WRAP);
+        if (androidEncoded != null) return androidEncoded;
+        StringBuilder sb = new StringBuilder(((data.length + 2) / 3) * 4);
+        for (int i = 0; i < data.length; i += 3) {
+            int b0 = data[i] & 0xFF;
+            int b1 = (i + 1 < data.length) ? (data[i + 1] & 0xFF) : 0;
+            int b2 = (i + 2 < data.length) ? (data[i + 2] & 0xFF) : 0;
+            sb.append(B64_CHARS[b0 >>> 2]);
+            sb.append(B64_CHARS[((b0 & 0x03) << 4) | (b1 >>> 4)]);
+            sb.append(i + 1 < data.length ? B64_CHARS[((b1 & 0x0F) << 2) | (b2 >>> 6)] : '=');
+            sb.append(i + 2 < data.length ? B64_CHARS[b2 & 0x3F] : '=');
+        }
+        return sb.toString();
+    }
+
+    static byte[] decodeBase64NoWrap(String b64) {
+        if (b64 == null || b64.isEmpty()) return new byte[0];
+        byte[] androidDecoded = Base64.decode(b64, Base64.NO_WRAP);
+        if (androidDecoded != null) return androidDecoded;
+        String clean = b64.replaceAll("\\s+", "");
+        if (clean.isEmpty()) return new byte[0];
+        int len = clean.length();
+        int pad = clean.endsWith("==") ? 2 : (clean.endsWith("=") ? 1 : 0);
+        byte[] out = new byte[(len * 3) / 4 - pad];
+        int outIdx = 0;
+        for (int i = 0; i < len; i += 4) {
+            int c0 = b64Val(clean.charAt(i));
+            int c1 = b64Val(clean.charAt(i + 1));
+            int c2 = clean.charAt(i + 2) == '=' ? 0 : b64Val(clean.charAt(i + 2));
+            int c3 = clean.charAt(i + 3) == '=' ? 0 : b64Val(clean.charAt(i + 3));
+            if (c0 < 0 || c1 < 0 || c2 < 0 || c3 < 0) throw new IllegalArgumentException("Base64 invalide");
+            int block = (c0 << 18) | (c1 << 12) | (c2 << 6) | c3;
+            out[outIdx++] = (byte) ((block >> 16) & 0xFF);
+            if (outIdx < out.length) out[outIdx++] = (byte) ((block >> 8) & 0xFF);
+            if (outIdx < out.length) out[outIdx++] = (byte) (block & 0xFF);
+        }
+        return out;
+    }
+
+    private static int b64Val(char c) {
+        if (c >= 'A' && c <= 'Z') return c - 'A';
+        if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+        if (c >= '0' && c <= '9') return c - '0' + 52;
+        if (c == '+') return 62;
+        if (c == '/') return 63;
+        return -1;
     }
 
     private static byte[] derivePbkdf2(String algo, String pin, byte[] salt, int keyBits) throws Exception {

@@ -5217,7 +5217,7 @@ public class MainActivity extends AppCompatActivity {
         }).start();
     }
 
-    private List<String> parseIdListFromJson(JsonObject userObj, String field) {
+    static List<String> parseIdListFromJson(JsonObject userObj, String field) {
         List<String> out = new ArrayList<>();
         if (userObj == null || !userObj.has(field) || userObj.get(field).isJsonNull()) return out;
         try {
@@ -5239,6 +5239,16 @@ public class MainActivity extends AppCompatActivity {
             Log.w(TAG, "Error parsing list field " + field + ": " + e.getMessage());
         }
         return out;
+    }
+
+    static Set<String> mergeCloudAndLocalIds(java.util.Collection<String> local,
+                                            java.util.Collection<String> pending,
+                                            java.util.Collection<String> cloud) {
+        Set<String> merged = new HashSet<>();
+        if (local != null) for (String s : local) if (s != null && !s.isEmpty()) merged.add(s);
+        if (pending != null) for (String s : pending) if (s != null && !s.isEmpty()) merged.add(s);
+        if (cloud != null) for (String s : cloud) if (s != null && !s.isEmpty()) merged.add(s);
+        return merged;
     }
 
     private void applyCloudSettingsJson(JsonObject setObj) {
@@ -5648,27 +5658,18 @@ public class MainActivity extends AppCompatActivity {
                 JsonObject userObj = arr.get(0).getAsJsonObject();
 
                 // 1. Merge Favorites (Union of Cloud & Local + pending)
-                boolean favsChanged = false;
-                Set<String> localFavSet = new HashSet<>(db.getFavoriteChannelIds());
-                localFavSet.addAll(db.getPendingFavoriteIds());
-                Set<String> mergedFavs = new HashSet<>(localFavSet);
+                Set<String> localFavSet = mergeCloudAndLocalIds(db.getFavoriteChannelIds(), db.getPendingFavoriteIds(), null);
                 List<String> cloudFavs = parseIdListFromJson(userObj, "favorites");
-                for (String fid : cloudFavs) {
-                    if (mergedFavs.add(fid)) {
-                        favsChanged = true;
-                    }
-                }
+                Set<String> mergedFavs = mergeCloudAndLocalIds(localFavSet, null, cloudFavs);
+                boolean favsChanged = mergedFavs.size() > localFavSet.size();
                 if (favsChanged) {
                     db.restoreFavorites(new ArrayList<>(mergedFavs));
                 }
 
                 // 2. Merge Hidden Groups & Hidden Channels
-                boolean hiddenChanged = false;
-                Set<String> mergedHiddenGroups = new HashSet<>(db.getHiddenCategoryIds());
-                mergedHiddenGroups.addAll(db.getPendingHiddenCategoryIds());
-                for (String gid : parseIdListFromJson(userObj, "hidden_groups")) {
-                    if (mergedHiddenGroups.add(gid)) hiddenChanged = true;
-                }
+                Set<String> localHiddenGroups = mergeCloudAndLocalIds(db.getHiddenCategoryIds(), db.getPendingHiddenCategoryIds(), null);
+                Set<String> mergedHiddenGroups = mergeCloudAndLocalIds(localHiddenGroups, null, parseIdListFromJson(userObj, "hidden_groups"));
+                boolean hiddenChanged = mergedHiddenGroups.size() > localHiddenGroups.size();
                 if (hiddenChanged) {
                     db.restoreHiddenCategories(new ArrayList<>(mergedHiddenGroups));
                 }

@@ -179,7 +179,7 @@ public class UpdateManager {
         });
     }
 
-    private static int extractBuildNumber(String text) {
+    static int extractBuildNumber(String text) {
         if (text == null) return -1;
         Pattern p = Pattern.compile("(?i)(?:build[._\\s-]+|build\\.)(\\d+)");
         Matcher m = p.matcher(text);
@@ -252,6 +252,17 @@ public class UpdateManager {
         throw new Exception("Trop de redirections HTTP lors du téléchargement.");
     }
 
+    static String parseSha256Hex(String rawText) throws Exception {
+        if (rawText == null) {
+            throw new Exception("Format d'empreinte SHA-256 invalide.");
+        }
+        Matcher m = Pattern.compile("([a-fA-F0-9]{64})").matcher(rawText);
+        if (!m.find()) {
+            throw new Exception("Format d'empreinte SHA-256 invalide.");
+        }
+        return m.group(1).toLowerCase(Locale.ROOT);
+    }
+
     private static String fetchExpectedSha256(String sha256Url) throws Exception {
         if (sha256Url == null || sha256Url.isEmpty()) {
             throw new SecurityException("Empreinte SHA-256 absente de la release — installation annulée par sécurité.");
@@ -263,11 +274,7 @@ public class UpdateManager {
             while ((line = reader.readLine()) != null) {
                 sb.append(line).append('\n');
             }
-            Matcher m = Pattern.compile("([a-fA-F0-9]{64})").matcher(sb.toString());
-            if (!m.find()) {
-                throw new Exception("Format d'empreinte SHA-256 invalide.");
-            }
-            return m.group(1).toLowerCase(Locale.ROOT);
+            return parseSha256Hex(sb.toString());
         } finally {
             conn.disconnect();
         }
