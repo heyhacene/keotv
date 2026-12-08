@@ -5079,7 +5079,7 @@ public class MainActivity extends AppCompatActivity {
                 dotBg.setColor(accent);
                 dot.setBackground(dotBg);
                 LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dpToPx(7), dpToPx(7));
-                dlp.marginEnd = dpToPx(6);
+                dlp.setMarginEnd(dpToPx(6));
                 pill.addView(dot, dlp);
             }
 
@@ -5093,7 +5093,7 @@ public class MainActivity extends AppCompatActivity {
 
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.marginEnd = dpToPx(8);
+            lp.setMarginEnd(dpToPx(8));
             pill.setLayoutParams(lp);
 
             pill.setOnFocusChangeListener((v, hasFocus) -> {
@@ -5117,7 +5117,7 @@ public class MainActivity extends AppCompatActivity {
                 refreshPlaylistCacheAndPills();
                 if ("search".equals(currentType)) {
                     if (etGlobalSearch != null && etGlobalSearch.getText().length() >= 2) {
-                        runGlobalSearch(etGlobalSearch.getText().toString(), false, false);
+                        performGlobalSearch(etGlobalSearch.getText().toString(), globalSearchFilter, null, false, false);
                     }
                 } else {
                     loadLocalData();
@@ -7622,7 +7622,7 @@ public class MainActivity extends AppCompatActivity {
             });
             LinearLayout.LayoutParams cloudLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            cloudLp.marginStart = dpToPx(8);
+            cloudLp.setMarginStart(dpToPx(8));
             headerRow.addView(btnCloud, cloudLp);
             root.addView(headerRow);
 
@@ -7670,7 +7670,7 @@ public class MainActivity extends AppCompatActivity {
                     dotBg.setColor(accent);
                     dot.setBackground(dotBg);
                     LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dpToPx(10), dpToPx(10));
-                    dotLp.marginEnd = dpToPx(8);
+                    dotLp.setMarginEnd(dpToPx(8));
                     topInfo.addView(dot, dotLp);
 
                     TextView tvName = new TextView(this);
@@ -7696,7 +7696,7 @@ public class MainActivity extends AppCompatActivity {
                     tvStateBadge.setTypeface(Typeface.DEFAULT_BOLD);
                     LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                    stLp.marginStart = dpToPx(8);
+                    stLp.setMarginStart(dpToPx(8));
                     topInfo.addView(tvStateBadge, stLp);
                     card.addView(topInfo);
 
@@ -7744,7 +7744,7 @@ public class MainActivity extends AppCompatActivity {
                     });
                     LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                    mLp.marginStart = dpToPx(6);
+                    mLp.setMarginStart(dpToPx(6));
                     actRow.addView(btnEdit, mLp);
 
                     Button btnToggle = createSmallActionButton(pl.enabled ? "⏸ Désactiver" : "▶ Activer", 0xFF1E293B, v -> {
@@ -7808,7 +7808,7 @@ public class MainActivity extends AppCompatActivity {
             Button btnClose = createSmallActionButton("Fermer", 0xFF1E293B, v -> dialog.dismiss());
             LinearLayout.LayoutParams clLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            clLp.marginStart = dpToPx(10);
+            clLp.setMarginStart(dpToPx(10));
             footer.addView(btnClose, clLp);
             root.addView(footer, fLp);
 
@@ -7880,7 +7880,7 @@ public class MainActivity extends AppCompatActivity {
             final Button btnTypeXtream = createSmallActionButton("📡 Xtream Codes", 0xFF0284C7, null);
             final Button btnTypeM3u = createSmallActionButton("🔗 Playlist M3U (URL)", 0xFF1E293B, null);
             LinearLayout.LayoutParams tLp1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            tLp1.marginEnd = dpToPx(6);
+            tLp1.setMarginEnd(dpToPx(6));
             LinearLayout.LayoutParams tLp2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             typeRow.addView(btnTypeXtream, tLp1);
             typeRow.addView(btnTypeM3u, tLp2);
@@ -7918,7 +7918,7 @@ public class MainActivity extends AppCompatActivity {
                 swatch.setBackground(swBg);
                 swatch.setTag(hex);
                 LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(dpToPx(26), dpToPx(26));
-                sLp.marginEnd = dpToPx(10);
+                sLp.setMarginEnd(dpToPx(10));
                 swatch.setOnClickListener(v -> {
                     selectedColor[0] = hex;
                     for (View svItem : swatchViews) {
