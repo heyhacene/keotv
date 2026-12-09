@@ -88,7 +88,7 @@ final class EpgReplayDialogs {
         root.setPadding(pad, pad, pad, pad);
 
         TextView tvCh = new TextView(host);
-        tvCh.setText(ch != null ? "📺 " + ch.name : "Guide TV");
+        tvCh.setText(ch != null ? "📺 " + ch.name : host.getString(R.string.epg_program_detail_title));
         tvCh.setTextColor(0xFF38BDF8);
         tvCh.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         tvCh.setTypeface(null, Typeface.BOLD);
@@ -113,7 +113,7 @@ final class EpgReplayDialogs {
 
         ScrollView sv = new ScrollView(host);
         TextView tvDesc = new TextView(host);
-        tvDesc.setText(prog.desc != null && !prog.desc.isEmpty() ? prog.desc : "Aucune description détaillée disponible pour ce programme.");
+        tvDesc.setText(prog.desc != null && !prog.desc.isEmpty() ? prog.desc : host.getString(R.string.epg_no_desc));
         tvDesc.setTextColor(0xFFCBD5E1);
         tvDesc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         tvDesc.setLineSpacing(host.dpToPx(2), 1.1f);
@@ -127,7 +127,7 @@ final class EpgReplayDialogs {
         actions.setPadding(0, host.dpToPx(14), 0, 0);
 
         Button btnClose = new Button(host);
-        btnClose.setText("Fermer");
+        btnClose.setText(host.getString(R.string.btn_close));
         btnClose.setTextColor(0xFFFFFFFF);
         btnClose.setBackgroundResource(R.drawable.bg_button_selector);
         btnClose.setFocusable(true);
@@ -166,8 +166,9 @@ final class EpgReplayDialogs {
             if (m.find()) streamId = m.group(1);
         }
 
+        final int archiveDays = (ch.tvArchiveDuration > 0 && ch.tvArchiveDuration <= 14) ? ch.tvArchiveDuration : 7;
         Toast.makeText(host, host.getString(R.string.replay_loading), Toast.LENGTH_SHORT).show();
-        host.xtreamClient.fetchCatchupPrograms(pl.serverUrl, pl.username, pl.password, streamId, 3, new XtreamClient.CatchupCallback() {
+        host.xtreamClient.fetchCatchupPrograms(pl.serverUrl, pl.username, pl.password, streamId, archiveDays, new XtreamClient.CatchupCallback() {
             @Override
             public void onSuccess(final List<XtreamClient.EpgProgram> pastPrograms) {
                 if (host.isFinishing() || host.isDestroyed()) return;
@@ -176,9 +177,27 @@ final class EpgReplayDialogs {
                     return;
                 }
 
-                // Default sort: newest programs first (descending by start time)
+                // Group past programs by calendar day (most recent day first)
                 Collections.sort(pastPrograms, (a, b) -> Long.compare(b.startMs, a.startMs));
+                final SimpleDateFormat dayKeyFmt = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+                final List<String> dayOrder = new ArrayList<>();
+                final Map<String, String> dayLabels = new HashMap<>();
+                final Map<String, List<XtreamClient.EpgProgram>> dayGroups = new HashMap<>();
+                for (XtreamClient.EpgProgram prog : pastPrograms) {
+                    long tsMs = prog.startMs > 0 ? prog.startMs : prog.startTimestamp * 1000L;
+                    String key = dayKeyFmt.format(new Date(tsMs));
+                    List<XtreamClient.EpgProgram> bucket = dayGroups.get(key);
+                    if (bucket == null) {
+                        bucket = new ArrayList<>();
+                        dayGroups.put(key, bucket);
+                        dayOrder.add(key);
+                        dayLabels.put(key, prog.getFormattedDayLabel());
+                    }
+                    bucket.add(prog);
+                }
+
                 final boolean[] isDesc = new boolean[]{true};
+                final int[] selectedDayIdx = new int[]{0};
 
                 AlertDialog.Builder builder = new AlertDialog.Builder(host);
                 LinearLayout root = new LinearLayout(host);
@@ -196,14 +215,14 @@ final class EpgReplayDialogs {
                 header.setGravity(Gravity.CENTER_VERTICAL);
 
                 TextView tvTitle = new TextView(host);
-                tvTitle.setText("🔄 Replay : " + (ch.name != null ? ch.name : "Chaîne TV"));
+                tvTitle.setText(host.getString(R.string.replay_dialog_title,
+                        ch.name != null ? ch.name : host.getString(R.string.tv_channel_default)));
                 tvTitle.setTextSize(16.5f);
                 tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
                 tvTitle.setTextColor(Color.WHITE);
                 header.addView(tvTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
 
-                TextView tvBadge = new TextView(host);
-                tvBadge.setText(pastPrograms.size() + " émissions");
+                final TextView tvBadge = new TextView(host);
                 tvBadge.setTextSize(11f);
                 tvBadge.setTypeface(Typeface.DEFAULT_BOLD);
                 tvBadge.setTextColor(0xFF38BDF8);
@@ -259,10 +278,20 @@ final class EpgReplayDialogs {
                 tvSub.setText(host.getString(R.string.replay_select_prompt));
                 tvSub.setTextSize(12f);
                 tvSub.setTextColor(0xFF94A3B8);
-                tvSub.setPadding(0, host.dpToPx(4), 0, host.dpToPx(12));
+                tvSub.setPadding(0, host.dpToPx(4), 0, host.dpToPx(8));
                 root.addView(tvSub);
 
-                ScrollView sv = new ScrollView(host);
+                // Horizontal Day Selector Tabs (Today, Yesterday, -2d ... -6d)
+                HorizontalScrollView dayTabsScroll = new HorizontalScrollView(host);
+                dayTabsScroll.setHorizontalScrollBarEnabled(false);
+                LinearLayout dayTabsRow = new LinearLayout(host);
+                dayTabsRow.setOrientation(LinearLayout.HORIZONTAL);
+                dayTabsRow.setPadding(0, 0, 0, host.dpToPx(8));
+                dayTabsScroll.addView(dayTabsRow);
+                root.addView(dayTabsScroll, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+                final ScrollView sv = new ScrollView(host);
                 final LinearLayout listContainer = new LinearLayout(host);
                 listContainer.setOrientation(LinearLayout.VERTICAL);
 
@@ -271,14 +300,75 @@ final class EpgReplayDialogs {
                     dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
                 }
 
-                // Populate programs list
-                populateCatchupCards(listContainer, pastPrograms, dialog, ch, pl, snap);
+                final List<TextView> dayTabViews = new ArrayList<>();
+                final Runnable styleDayTabs = () -> {
+                    for (int idx = 0; idx < dayTabViews.size(); idx++) {
+                        TextView tab = dayTabViews.get(idx);
+                        boolean active = (idx == selectedDayIdx[0]);
+                        GradientDrawable d = (GradientDrawable) tab.getBackground();
+                        d.setColor(active ? 0xFF0284C7 : 0xFF1E293B);
+                        d.setStroke(host.dpToPx(tab.hasFocus() ? 2 : 1),
+                                tab.hasFocus() ? Color.WHITE : (active ? 0xFF38BDF8 : 0xFF334155));
+                        tab.setTextColor(active || tab.hasFocus() ? Color.WHITE : 0xFF94A3B8);
+                    }
+                };
+
+                final Runnable refreshDayView = () -> {
+                    String dayKey = dayOrder.get(selectedDayIdx[0]);
+                    List<XtreamClient.EpgProgram> dayProgs = new ArrayList<>(dayGroups.get(dayKey));
+                    Collections.sort(dayProgs, (a, b) -> isDesc[0]
+                            ? Long.compare(b.startMs, a.startMs)
+                            : Long.compare(a.startMs, b.startMs));
+                    tvBadge.setText(host.getString(R.string.replay_episodes_count, dayProgs.size()));
+                    styleDayTabs.run();
+                    populateCatchupCards(listContainer, dayProgs, dialog, ch, pl, snap);
+                    sv.scrollTo(0, 0);
+                };
+
+                for (int dIdx = 0; dIdx < dayOrder.size(); dIdx++) {
+                    final int targetDay = dIdx;
+                    String key = dayOrder.get(dIdx);
+                    List<XtreamClient.EpgProgram> bucket = dayGroups.get(key);
+                    String lbl = dayLabels.get(key) + " (" + (bucket != null ? bucket.size() : 0) + ")";
+
+                    final TextView tab = new TextView(host);
+                    tab.setText(lbl);
+                    tab.setTextSize(11.5f);
+                    tab.setTypeface(Typeface.DEFAULT_BOLD);
+                    tab.setPadding(host.dpToPx(12), host.dpToPx(6), host.dpToPx(12), host.dpToPx(6));
+                    tab.setFocusable(true);
+                    tab.setFocusableInTouchMode(true);
+                    tab.setClickable(true);
+                    GradientDrawable tabBg = new GradientDrawable();
+                    tabBg.setCornerRadius(host.dpToPx(14));
+                    tab.setBackground(tabBg);
+                    LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    tLp.setMarginEnd(host.dpToPx(6));
+                    tab.setLayoutParams(tLp);
+
+                    tab.setOnClickListener(v -> {
+                        selectedDayIdx[0] = targetDay;
+                        refreshDayView.run();
+                    });
+                    tab.setOnFocusChangeListener((v, hasFocus) -> styleDayTabs.run());
+                    tab.setOnKeyListener((v, keyCode, event) -> {
+                        if (event.getAction() == KeyEvent.ACTION_DOWN && (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER)) {
+                            tab.performClick();
+                            return true;
+                        }
+                        return false;
+                    });
+                    dayTabViews.add(tab);
+                    dayTabsRow.addView(tab);
+                }
+
+                refreshDayView.run();
 
                 tvSortToggle.setOnClickListener(v -> {
                     isDesc[0] = !isDesc[0];
-                    Collections.reverse(pastPrograms);
                     tvSortToggle.setText(host.getString(isDesc[0] ? R.string.replay_sort_newest : R.string.replay_sort_oldest));
-                    populateCatchupCards(listContainer, pastPrograms, dialog, ch, pl, snap);
+                    refreshDayView.run();
                 });
                 tvSortToggle.setOnKeyListener((v, keyCode, event) -> {
                     if (event.getAction() == KeyEvent.ACTION_DOWN && (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER)) {
@@ -290,7 +380,7 @@ final class EpgReplayDialogs {
 
                 sv.addView(listContainer);
                 LinearLayout.LayoutParams svLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f);
-                svLp.height = Math.min(pastPrograms.size() * host.dpToPx(75) + host.dpToPx(20), host.dpToPx(380));
+                svLp.height = host.dpToPx(340);
                 root.addView(sv, svLp);
 
                 TextView btnClose = new TextView(host);
@@ -340,7 +430,7 @@ final class EpgReplayDialogs {
             @Override
             public void onError(String error) {
                 if (host.isFinishing() || host.isDestroyed()) return;
-                Toast.makeText(host, "Erreur Replay : " + error, Toast.LENGTH_LONG).show();
+                Toast.makeText(host, host.getString(R.string.replay_error, error != null ? error : ""), Toast.LENGTH_LONG).show();
             }
         });
     }
@@ -392,7 +482,7 @@ final class EpgReplayDialogs {
             metaRow.addView(tvTime, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
 
             TextView tvPlay = new TextView(host);
-            tvPlay.setText("▶ Voir");
+            tvPlay.setText(host.getString(R.string.replay_watch_btn));
             tvPlay.setTextSize(11f);
             tvPlay.setTypeface(Typeface.DEFAULT_BOLD);
             tvPlay.setTextColor(Color.WHITE);
@@ -407,7 +497,7 @@ final class EpgReplayDialogs {
 
             // Row 2: Title
             TextView tvProgTitle = new TextView(host);
-            tvProgTitle.setText(prog.title != null ? prog.title : "Émission");
+            tvProgTitle.setText(prog.title != null ? prog.title : host.getString(R.string.replay_default_program));
             tvProgTitle.setTextSize(14f);
             tvProgTitle.setTypeface(Typeface.DEFAULT_BOLD);
             tvProgTitle.setTextColor(Color.WHITE);
@@ -628,7 +718,7 @@ final class EpgReplayDialogs {
             if (m.find()) streamId = m.group(1);
         }
 
-        Toast.makeText(host, "Chargement du guide TV...", Toast.LENGTH_SHORT).show();
+        Toast.makeText(host, host.getString(R.string.epg_future_loading), Toast.LENGTH_SHORT).show();
         XtreamClient.EpgCallback futureEpgCb = new XtreamClient.EpgCallback() {
             @Override
             public void onSuccess(List<XtreamClient.EpgProgram> programs, XtreamClient.EpgProgram current, XtreamClient.EpgProgram next) {
@@ -643,7 +733,7 @@ final class EpgReplayDialogs {
                 }
 
                 if (futureList.isEmpty()) {
-                    Toast.makeText(host, "Aucun programme futur disponible pour " + ch.name, Toast.LENGTH_SHORT).show();
+                    Toast.makeText(host, host.getString(R.string.epg_future_empty, ch.name), Toast.LENGTH_SHORT).show();
                     return;
                 }
 
@@ -666,14 +756,15 @@ final class EpgReplayDialogs {
                 header.setGravity(Gravity.CENTER_VERTICAL);
 
                 TextView tvTitle = new TextView(host);
-                tvTitle.setText("📅 Guide TV : " + (ch.name != null ? ch.name : "Chaîne TV"));
+                tvTitle.setText(host.getString(R.string.epg_future_title,
+                        ch.name != null ? ch.name : host.getString(R.string.tv_channel_default)));
                 tvTitle.setTextSize(16.5f);
                 tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
                 tvTitle.setTextColor(Color.WHITE);
                 header.addView(tvTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
 
                 TextView tvBadge = new TextView(host);
-                tvBadge.setText(futureList.size() + " émissions à venir");
+                tvBadge.setText(host.getString(R.string.epg_future_count, futureList.size()));
                 tvBadge.setTextSize(11f);
                 tvBadge.setTypeface(Typeface.DEFAULT_BOLD);
                 tvBadge.setTextColor(0xFF38BDF8);
@@ -688,7 +779,7 @@ final class EpgReplayDialogs {
                 root.addView(header);
 
                 TextView tvSub = new TextView(host);
-                tvSub.setText("Programmes en cours et à suivre sur cette chaîne :");
+                tvSub.setText(host.getString(R.string.epg_future_subtitle));
                 tvSub.setTextSize(12f);
                 tvSub.setTextColor(0xFF94A3B8);
                 tvSub.setPadding(0, host.dpToPx(4), 0, host.dpToPx(12));
@@ -730,7 +821,7 @@ final class EpgReplayDialogs {
                     metaRow.setGravity(Gravity.CENTER_VERTICAL);
 
                     TextView tvDay = new TextView(host);
-                    tvDay.setText(isCurrentlyLive ? "🔴 EN DIRECT" : prog.getFormattedDayLabel());
+                    tvDay.setText(isCurrentlyLive ? host.getString(R.string.epg_badge_live_now) : prog.getFormattedDayLabel());
                     tvDay.setTextSize(11f);
                     tvDay.setTypeface(Typeface.DEFAULT_BOLD);
                     tvDay.setTextColor(isCurrentlyLive ? 0xFFF43F5E : 0xFF38BDF8);
@@ -766,7 +857,7 @@ final class EpgReplayDialogs {
 
                     // Row 2: Title
                     TextView tvProgTitle = new TextView(host);
-                    tvProgTitle.setText(prog.title != null ? prog.title : "Émission");
+                    tvProgTitle.setText(prog.title != null ? prog.title : host.getString(R.string.replay_default_program));
                     tvProgTitle.setTextSize(14f);
                     tvProgTitle.setTypeface(Typeface.DEFAULT_BOLD);
                     tvProgTitle.setTextColor(Color.WHITE);

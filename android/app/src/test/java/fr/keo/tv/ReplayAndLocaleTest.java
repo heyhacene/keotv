@@ -81,4 +81,51 @@ public class ReplayAndLocaleTest {
         assertEquals("auto", AppLocale.normalizeLang(null));
         assertEquals("auto", AppLocale.normalizeLang("es"));
     }
+
+    @Test
+    public void ensureArchiveDaysCoverageFillsMissingDaysAndKeepsRealPrograms() {
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        cal.set(java.util.Calendar.HOUR_OF_DAY, 14);
+        cal.set(java.util.Calendar.MINUTE, 0);
+        cal.set(java.util.Calendar.SECOND, 0);
+        cal.set(java.util.Calendar.MILLISECOND, 0);
+        long nowMs = cal.getTimeInMillis();
+        long nowSec = nowMs / 1000L;
+
+        XtreamClient.EpgProgram p1 = new XtreamClient.EpgProgram();
+        p1.id = "real_today_1";
+        p1.title = "Journal TV";
+        p1.startTimestamp = nowSec - 7200L;
+        p1.stopTimestamp = nowSec - 3600L;
+        p1.startMs = p1.startTimestamp * 1000L;
+        p1.stopMs = p1.stopTimestamp * 1000L;
+
+        // Future program must be excluded by ensureArchiveDaysCoverage
+        XtreamClient.EpgProgram future = new XtreamClient.EpgProgram();
+        future.id = "future_prog";
+        future.title = "Emission future";
+        future.startTimestamp = nowSec + 3600L;
+        future.stopTimestamp = nowSec + 7200L;
+        future.startMs = future.startTimestamp * 1000L;
+        future.stopMs = future.stopTimestamp * 1000L;
+
+        List<XtreamClient.EpgProgram> out = XtreamClient.ensureArchiveDaysCoverage(
+                java.util.Arrays.asList(p1, future), 7, nowMs);
+
+        assertFalse(out.isEmpty());
+        java.text.SimpleDateFormat dayFmt = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US);
+        Set<String> coveredDays = new HashSet<>();
+        boolean foundReal = false;
+        boolean foundFuture = false;
+        for (XtreamClient.EpgProgram prog : out) {
+            assertTrue(prog.hasArchive);
+            assertTrue(prog.stopTimestamp <= nowSec);
+            coveredDays.add(dayFmt.format(new java.util.Date(prog.startTimestamp * 1000L)));
+            if ("real_today_1".equals(prog.id)) foundReal = true;
+            if ("future_prog".equals(prog.id)) foundFuture = true;
+        }
+        assertTrue(foundReal);
+        assertFalse(foundFuture);
+        assertEquals(7, coveredDays.size());
+    }
 }

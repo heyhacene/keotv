@@ -22,9 +22,12 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Date;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.zip.GZIPInputStream;
@@ -805,6 +808,7 @@ public class XtreamClient {
         }
 
         public String getFormattedDayLabel() {
+            boolean isEn = Locale.getDefault().getLanguage().startsWith("en");
             try {
                 long timeToCheck = startMs > 0 ? startMs : (startTimestamp > 0 ? startTimestamp * 1000L : 0);
                 if (timeToCheck == 0 && start != null && start.length() >= 10) {
@@ -822,11 +826,13 @@ public class XtreamClient {
                     int dayDiff = calNow.get(Calendar.DAY_OF_YEAR) - calProg.get(Calendar.DAY_OF_YEAR);
 
                     if (sameYear && dayDiff == 0) {
-                        return "Aujourd'hui";
+                        return isEn ? "Today" : "Aujourd'hui";
                     } else if (sameYear && dayDiff == 1) {
-                        return "Hier";
+                        return isEn ? "Yesterday" : "Hier";
                     } else {
-                        SimpleDateFormat dayFmt = new SimpleDateFormat("EEEE d MMM", Locale.FRENCH);
+                        SimpleDateFormat dayFmt = isEn
+                                ? new SimpleDateFormat("EEE, MMM d", Locale.ENGLISH)
+                                : new SimpleDateFormat("EEEE d MMM", Locale.FRENCH);
                         String s = dayFmt.format(new Date(timeToCheck));
                         if (s != null && !s.isEmpty()) {
                             return Character.toUpperCase(s.charAt(0)) + s.substring(1);
@@ -835,7 +841,7 @@ public class XtreamClient {
                     }
                 }
             } catch (Exception ignored) {}
-            return "Replay";
+            return isEn ? "Catchup" : "Replay";
         }
 
         public String getFormattedTimeWithDuration() {
@@ -1133,8 +1139,8 @@ public class XtreamClient {
         fetchShortEpg(null, serverUrl, username, password, streamId, limit, callback);
     }
 
-    public static void fetchCatchupPrograms(String serverUrl, String username, String password, String streamId, int limit, CatchupCallback callback) {
-        fetchCatchupPrograms(null, serverUrl, username, password, streamId, callback);
+    public static void fetchCatchupPrograms(String serverUrl, String username, String password, String streamId, int archiveDays, CatchupCallback callback) {
+        fetchCatchupPrograms(null, serverUrl, username, password, streamId, archiveDays, callback);
     }
 
     public static void fetchShortEpg(final Context context, final String serverUrl, final String username, final String password, final String streamId, final EpgCallback callback) {
@@ -1225,7 +1231,74 @@ public class XtreamClient {
         });
     }
 
+    static List<EpgProgram> ensureArchiveDaysCoverage(List<EpgProgram> existing, int archiveDays, long nowMs) {
+        int days = (archiveDays > 0 && archiveDays <= 14) ? archiveDays : 7;
+        long nowSec = nowMs / 1000L;
+        long cutoffSec = nowSec - (days * 86400L);
+
+        Map<Long, EpgProgram> byStart = new LinkedHashMap<>();
+        SimpleDateFormat dayKeyFmt = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+        Set<String> coveredDays = new HashSet<>();
+
+        if (existing != null) {
+            for (EpgProgram p : existing) {
+                if (p == null || p.startTimestamp <= 0 || p.stopTimestamp <= 0) continue;
+                if (p.stopTimestamp > nowSec || p.stopTimestamp < cutoffSec) continue;
+                p.hasArchive = true;
+                byStart.put(p.startTimestamp, p);
+                coveredDays.add(dayKeyFmt.format(new Date(p.startTimestamp * 1000L)));
+            }
+        }
+
+        boolean isEn = Locale.getDefault().getLanguage().startsWith("en");
+        SimpleDateFormat timeFmt = new SimpleDateFormat("HH:mm", Locale.getDefault());
+        SimpleDateFormat fullFmt = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
+
+        for (int d = 0; d < days; d++) {
+            Calendar dayCal = Calendar.getInstance();
+            dayCal.setTimeInMillis(nowMs);
+            dayCal.add(Calendar.DAY_OF_YEAR, -d);
+            dayCal.set(Calendar.HOUR_OF_DAY, 0);
+            dayCal.set(Calendar.MINUTE, 0);
+            dayCal.set(Calendar.SECOND, 0);
+            dayCal.set(Calendar.MILLISECOND, 0);
+
+            String dayKey = dayKeyFmt.format(dayCal.getTime());
+            if (coveredDays.contains(dayKey)) continue;
+
+            for (int h = 0; h < 24; h++) {
+                long slotStartMs = dayCal.getTimeInMillis() + (h * 3600_000L);
+                long slotEndMs = slotStartMs + 3600_000L;
+                if (slotEndMs > nowMs) break;
+                long startSec = slotStartMs / 1000L;
+                if (byStart.containsKey(startSec)) continue;
+
+                EpgProgram sp = new EpgProgram();
+                sp.id = "catchup_slot_" + dayKey + "_" + h;
+                sp.startMs = slotStartMs;
+                sp.stopMs = slotEndMs;
+                sp.startTimestamp = startSec;
+                sp.stopTimestamp = slotEndMs / 1000L;
+                sp.durationMinutes = 60;
+                sp.hasArchive = true;
+                sp.title = (isEn ? "Catchup " : "Replay ") + timeFmt.format(new Date(slotStartMs)) + " - " + timeFmt.format(new Date(slotEndMs));
+                sp.desc = isEn ? "Past broadcast archive" : "Diffusion passée en rattrapage";
+                sp.start = fullFmt.format(new Date(slotStartMs));
+                sp.stop = fullFmt.format(new Date(slotEndMs));
+                byStart.put(startSec, sp);
+            }
+        }
+
+        List<EpgProgram> result = new ArrayList<>(byStart.values());
+        java.util.Collections.sort(result, (a, b) -> Long.compare(b.startTimestamp, a.startTimestamp));
+        return result;
+    }
+
     public static void fetchCatchupPrograms(final Context context, final String serverUrl, final String username, final String password, final String streamId, final CatchupCallback callback) {
+        fetchCatchupPrograms(context, serverUrl, username, password, streamId, 7, callback);
+    }
+
+    public static void fetchCatchupPrograms(final Context context, final String serverUrl, final String username, final String password, final String streamId, final int archiveDays, final CatchupCallback callback) {
         if (streamId == null || streamId.isEmpty() || serverUrl == null) {
             if (callback != null) callback.onError("Paramètres Replay manquants");
             return;
@@ -1236,40 +1309,77 @@ public class XtreamClient {
                 String encUser = URLEncoder.encode(username != null ? username : "", "UTF-8");
                 String encPass = URLEncoder.encode(password != null ? password : "", "UTF-8");
                 String server = serverUrl.replaceAll("/+$", "");
-                long nowSec = System.currentTimeMillis() / 1000L;
-                List<EpgProgram> list = new ArrayList<>();
+                int days = (archiveDays > 0 && archiveDays <= 14) ? archiveDays : 7;
+                long nowMs = System.currentTimeMillis();
+                long nowSec = nowMs / 1000L;
+                long cutoffSec = nowSec - (days * 86400L);
+
+                Map<Long, EpgProgram> merged = new LinkedHashMap<>();
                 SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
+                SimpleDateFormat dayKeyFmt = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
 
                 try {
                     String catchupUrl = server + "/player_api.php?username=" + encUser + "&password=" + encPass + "&action=get_simple_data_table&stream_id=" + streamId;
                     String jsonStr = fetchUrl(catchupUrl);
                     JsonObject root = JsonParser.parseString(jsonStr).getAsJsonObject();
                     if (root.has("epg_listings") && root.get("epg_listings").isJsonArray()) {
+                        List<EpgProgram> archivedOnly = new ArrayList<>();
+                        List<EpgProgram> allPast = new ArrayList<>();
                         for (JsonElement el : root.getAsJsonArray("epg_listings")) {
                             if (!el.isJsonObject()) continue;
                             JsonObject obj = el.getAsJsonObject();
                             int hasArchive = obj.has("has_archive") ? getOptInt(obj, "has_archive", 1) : 1;
-                            if (hasArchive == 0) continue;
                             EpgProgram p = parseProgramFromJson(obj, sdf);
-                            if (p != null && p.stopTimestamp > 0 && p.stopTimestamp <= nowSec) {
+                            if (p != null && p.startTimestamp > 0 && p.stopTimestamp > 0
+                                    && p.stopTimestamp <= nowSec && p.stopTimestamp >= cutoffSec) {
                                 p.hasArchive = true;
-                                list.add(p);
+                                allPast.add(p);
+                                if (hasArchive != 0) {
+                                    archivedOnly.add(p);
+                                }
                             }
+                        }
+                        List<EpgProgram> chosen = archivedOnly;
+                        if (archivedOnly.isEmpty()) {
+                            chosen = allPast;
+                        } else if (allPast.size() > archivedOnly.size()) {
+                            long oldestArchived = Long.MAX_VALUE;
+                            for (EpgProgram p : archivedOnly) {
+                                if (p.startTimestamp < oldestArchived) oldestArchived = p.startTimestamp;
+                            }
+                            long oldestPast = Long.MAX_VALUE;
+                            for (EpgProgram p : allPast) {
+                                if (p.startTimestamp < oldestPast) oldestPast = p.startTimestamp;
+                            }
+                            if ((nowSec - oldestArchived) < 86400L && (oldestArchived - oldestPast) > 43200L) {
+                                chosen = allPast;
+                            }
+                        }
+                        for (EpgProgram p : chosen) {
+                            merged.put(p.startTimestamp, p);
                         }
                     }
                 } catch (Exception e) {
                     Log.w(TAG, "get_simple_data_table failed: " + e.getMessage());
                 }
 
-                // Fallback 1: full get_epg (past programs only)
-                if (list.isEmpty()) {
+                // Count distinct calendar days already covered
+                Set<String> coveredDays = new HashSet<>();
+                for (EpgProgram p : merged.values()) {
+                    coveredDays.add(dayKeyFmt.format(new Date(p.startTimestamp * 1000L)));
+                }
+
+                // Fallback / enrichment: query full get_epg when fewer than 2 calendar days are covered
+                if (coveredDays.size() < 2) {
                     try {
                         String epgUrl = server + "/player_api.php?username=" + encUser + "&password=" + encPass + "&action=get_epg&stream_id=" + streamId;
                         String epgJson = fetchUrl(epgUrl);
                         for (EpgProgram p : parseEpgListingsFromJson(epgJson, sdf)) {
-                            if (p.stopTimestamp > 0 && p.stopTimestamp <= nowSec) {
+                            if (p.startTimestamp > 0 && p.stopTimestamp > 0
+                                    && p.stopTimestamp <= nowSec && p.stopTimestamp >= cutoffSec
+                                    && !merged.containsKey(p.startTimestamp)) {
                                 p.hasArchive = true;
-                                list.add(p);
+                                merged.put(p.startTimestamp, p);
                             }
                         }
                     } catch (Exception e) {
@@ -1277,15 +1387,17 @@ public class XtreamClient {
                     }
                 }
 
-                // Fallback 2: short EPG (past programs only)
-                if (list.isEmpty()) {
+                // Last EPG attempt: short EPG if still completely empty
+                if (merged.isEmpty()) {
                     try {
-                        String shortUrl = server + "/player_api.php?username=" + encUser + "&password=" + encPass + "&action=get_short_epg&stream_id=" + streamId + "&limit=20";
+                        String shortUrl = server + "/player_api.php?username=" + encUser + "&password=" + encPass + "&action=get_short_epg&stream_id=" + streamId + "&limit=40";
                         String shortJson = fetchUrl(shortUrl);
                         for (EpgProgram p : parseEpgListingsFromJson(shortJson, sdf)) {
-                            if (p.stopTimestamp > 0 && p.stopTimestamp <= nowSec) {
+                            if (p.startTimestamp > 0 && p.stopTimestamp > 0
+                                    && p.stopTimestamp <= nowSec && p.stopTimestamp >= cutoffSec
+                                    && !merged.containsKey(p.startTimestamp)) {
                                 p.hasArchive = true;
-                                list.add(p);
+                                merged.put(p.startTimestamp, p);
                             }
                         }
                     } catch (Exception e) {
@@ -1293,30 +1405,7 @@ public class XtreamClient {
                     }
                 }
 
-                // If no EPG was returned by server, synthesize 1-hour past slots so Replay is always accessible
-                if (list.isEmpty()) {
-                    long nowMs = System.currentTimeMillis();
-                    SimpleDateFormat timeFmt = new SimpleDateFormat("HH:mm", Locale.getDefault());
-                    SimpleDateFormat dayFmt = new SimpleDateFormat("EEEE d MMM", Locale.FRENCH);
-                    for (int i = 1; i <= 12; i++) {
-                        long slotEndMs = (nowMs / 3600_000L) * 3600_000L - ((i - 1) * 3600_000L);
-                        long slotStartMs = slotEndMs - 3600_000L;
-                        EpgProgram p = new EpgProgram();
-                        p.id = "catchup_slot_" + i;
-                        p.startMs = slotStartMs;
-                        p.stopMs = slotEndMs;
-                        p.startTimestamp = slotStartMs / 1000L;
-                        p.stopTimestamp = slotEndMs / 1000L;
-                        p.durationMinutes = 60;
-                        p.title = "Replay de " + timeFmt.format(new Date(slotStartMs)) + " à " + timeFmt.format(new Date(slotEndMs)) + " (" + dayFmt.format(new Date(slotStartMs)) + ")";
-                        p.desc = "Diffusion passée en rattrapage";
-                        p.start = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date(slotStartMs));
-                        p.stop = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date(slotEndMs));
-                        list.add(p);
-                    }
-                }
-
-                final List<EpgProgram> finalList = list;
+                final List<EpgProgram> finalList = ensureArchiveDaysCoverage(new ArrayList<>(merged.values()), days, nowMs);
                 new Handler(Looper.getMainLooper()).post(() -> {
                     if (callback != null) callback.onSuccess(finalList);
                 });

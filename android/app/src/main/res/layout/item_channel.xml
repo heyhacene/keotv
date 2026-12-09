@@ -69,7 +69,7 @@
                 android:id="@+id/tv_channel_replay_badge"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="🔄 Replay"
+                android:text="@string/timeline_badge_replay"
                 android:textColor="#38BDF8"
                 android:textSize="10sp"
                 android:textStyle="bold"

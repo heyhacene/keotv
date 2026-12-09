@@ -105,7 +105,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="RÉSUMÉ"
+                android:text="@string/vod_summary_header"
                 android:textColor="#64748B"
                 android:textSize="10.5sp"
                 android:textStyle="bold"
@@ -125,7 +125,7 @@
                     android:textColor="#E2E8F0"
                     android:textSize="12sp"
                     android:lineSpacingExtra="3dp"
-                    android:text="Chargement des informations du film..." />
+                    android:text="@string/vod_loading_movie" />
 
             </ScrollView>
 
@@ -145,7 +145,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
-                android:text="ACTEURS (cliquez sur un acteur pour voir ses films) :"
+                android:text="@string/vod_credits_movie_hint"
                 android:textColor="#38BDF8"
                 android:textSize="10.5sp"
                 android:textStyle="bold"
@@ -172,7 +172,7 @@
                         android:layout_height="wrap_content"
                         android:textColor="#64748B"
                         android:textSize="11sp"
-                        android:text="Chargement des acteurs..." />
+                        android:text="@string/vod_loading_cast" />
 
                 </LinearLayout>
 
@@ -184,7 +184,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="32dp"
                 android:layout_marginTop="6dp"
-                android:text="🔍 Rechercher ce film ou premier acteur"
+                android:text="@string/vod_search_movie_actor"
                 android:textColor="#94A3B8"
                 android:textSize="10.5sp"
                 android:background="@drawable/bg_button_selector"
@@ -209,7 +209,7 @@
             android:id="@+id/btn_restart_movie"
             android:layout_width="wrap_content"
             android:layout_height="40dp"
-            android:text="↺ Recommencer du début"
+            android:text="@string/vod_restart_beginning"
             android:textColor="#CBD5E1"
             android:textSize="11.5sp"
             android:background="@drawable/bg_button_selector"
@@ -223,7 +223,7 @@
             android:id="@+id/btn_play_movie"
             android:layout_width="wrap_content"
             android:layout_height="40dp"
-            android:text="▶ Regarder le Film"
+            android:text="@string/vod_watch_movie"
             android:textColor="#FFFFFF"
             android:textSize="12.5sp"
             android:textStyle="bold"
@@ -237,7 +237,7 @@
             android:id="@+id/btn_fav_movie"
             android:layout_width="wrap_content"
             android:layout_height="40dp"
-            android:text="⭐ Favori"
+            android:text="@string/vod_btn_fav"
             android:textColor="#F8FAFC"
             android:textSize="11.5sp"
             android:background="@drawable/bg_button_selector"
@@ -250,7 +250,7 @@
             android:id="@+id/btn_close_movie"
             android:layout_width="wrap_content"
             android:layout_height="40dp"
-            android:text="✕ Fermer"
+            android:text="@string/vod_btn_close_x"
             android:textColor="#94A3B8"
             android:textSize="11.5sp"
             android:background="@drawable/bg_button_selector"

@@ -168,8 +168,8 @@ public class UpdateManager {
                                     showUpdateAvailableDialog(context, currentBuild, finalRemoteBuild, finalApkUrl, finalShaUrl);
                                 } else if (manualCheck) {
                                     new AlertDialog.Builder(context)
-                                            .setTitle("KeoTV est à jour")
-                                            .setMessage("Vous disposez déjà de la version la plus récente (Build " + currentBuild + ").")
+                                            .setTitle(context.getString(R.string.ota_uptodate_title))
+                                            .setMessage(context.getString(R.string.ota_uptodate_msg, currentBuild))
                                             .setPositiveButton("OK", null)
                                             .show();
                                 }
@@ -185,7 +185,7 @@ public class UpdateManager {
                             @Override
                             public void run() {
                                 if (isActivitySafe(context)) {
-                                    Toast.makeText(context, "Erreur vérification mise à jour : " + e.getMessage(), Toast.LENGTH_LONG).show();
+                                    Toast.makeText(context, context.getString(R.string.ota_check_error, e.getMessage()), Toast.LENGTH_LONG).show();
                                 }
                             }
                         });
@@ -221,15 +221,15 @@ public class UpdateManager {
 
         try {
             new AlertDialog.Builder(context)
-                    .setTitle("🚀 Mise à jour KeoTV disponible")
-                    .setMessage("Une nouvelle version native est prête (Build " + newBuild + " vs actuelle " + currentBuild + ").\n\nSouhaitez-vous la télécharger, vérifier son empreinte SHA-256 et l'installer directement ?")
-                    .setPositiveButton("Installer maintenant", new DialogInterface.OnClickListener() {
+                    .setTitle(context.getString(R.string.ota_title))
+                    .setMessage(context.getString(R.string.ota_msg, newBuild, currentBuild))
+                    .setPositiveButton(context.getString(R.string.ota_install_btn), new DialogInterface.OnClickListener() {
                         @Override
                         public void onClick(DialogInterface dialog, int which) {
                             downloadAndInstallApk(context, downloadUrl, sha256Url, newBuild);
                         }
                     })
-                    .setNegativeButton("Plus tard", null)
+                    .setNegativeButton(context.getString(R.string.ota_later_btn), null)
                     .show();
         } catch (Throwable t) {
             Log.e(TAG, "showUpdateAvailableDialog failed", t);
@@ -308,8 +308,8 @@ public class UpdateManager {
         if (!isActivitySafe(context)) return;
 
         final ProgressDialog progress = new ProgressDialog(context);
-        progress.setTitle("Mise à jour KeoTV (Build " + newBuild + ")");
-        progress.setMessage("Vérification de sécurité & téléchargement...");
+        progress.setTitle(context.getString(R.string.ota_dl_title, newBuild));
+        progress.setMessage(context.getString(R.string.ota_dl_msg));
         progress.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);
         progress.setMax(100);
         progress.setProgress(0);
@@ -403,7 +403,7 @@ public class UpdateManager {
                             } catch (Throwable ignored) {}
 
                             if (isActivitySafe(context)) {
-                                Toast.makeText(context, "Erreur téléchargement mise à jour : " + e.getMessage(), Toast.LENGTH_LONG).show();
+                                Toast.makeText(context, context.getString(R.string.ota_dl_error, e.getMessage()), Toast.LENGTH_LONG).show();
                             }
                         }
                     });
@@ -424,9 +424,9 @@ public class UpdateManager {
             if (!context.getPackageManager().canRequestPackageInstalls()) {
                 try {
                     new AlertDialog.Builder(context)
-                            .setTitle("Autorisation requise")
-                            .setMessage("Pour installer les mises à jour directes sur Android TV, veuillez autoriser KeoTV à 'Installer des applications inconnues'.")
-                            .setPositiveButton("Ouvrir les paramètres", new DialogInterface.OnClickListener() {
+                            .setTitle(context.getString(R.string.ota_perm_title))
+                            .setMessage(context.getString(R.string.ota_perm_msg))
+                            .setPositiveButton(context.getString(R.string.ota_perm_open), new DialogInterface.OnClickListener() {
                                 @Override
                                 public void onClick(DialogInterface dialog, int which) {
                                     try {
@@ -441,7 +441,7 @@ public class UpdateManager {
                                     }
                                 }
                             })
-                            .setNegativeButton("Annuler", null)
+                            .setNegativeButton(context.getString(R.string.btn_cancel), null)
                             .show();
                 } catch (Throwable t) {
                     Log.e(TAG, "Failed to show permission dialog", t);

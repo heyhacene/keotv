@@ -1810,7 +1810,7 @@ public class MainActivity extends AppCompatActivity {
                     pendingPostLoadFocusZone = null;
                     channelsAdapter.setItems(new ArrayList<>());
                     if (tvChannelsHeader != null) {
-                        tvChannelsHeader.setText("Aucun élément disponible dans cette section.");
+                        tvChannelsHeader.setText(getString(R.string.main_empty_section));
                     }
                     if (hadCatFocus) {
                         focusActiveSidebarButton();
@@ -1919,7 +1919,7 @@ public class MainActivity extends AppCompatActivity {
 
         if (tvDetailName != null) tvDetailName.setText(ch.name);
         if (tvDetailGroup != null) {
-            tvDetailGroup.setText(selectedCategory != null ? selectedCategory.name : "Direct TV");
+            tvDetailGroup.setText(selectedCategory != null ? selectedCategory.name : getString(R.string.direct_label));
         }
         if (tvDetailResolution != null) {
             tvDetailResolution.setText(ch.resolution != null ? ch.resolution : "HD");
@@ -2061,23 +2061,23 @@ public class MainActivity extends AppCompatActivity {
 
         if (tvLiveHeroBadge != null) {
             if (isCurrent) {
-                tvLiveHeroBadge.setText("🔴 EN DIRECT");
+                tvLiveHeroBadge.setText(getString(R.string.hero_live_badge));
                 tvLiveHeroBadge.setTextColor(0xFF34D399);
                 tvLiveHeroBadge.setBackgroundColor(0xFF132E27);
                 tvLiveHeroBadge.setVisibility(View.VISIBLE);
             } else if (isPast) {
                 if (ch.tvArchive == 1 || "replay".equals(currentType)) {
-                    tvLiveHeroBadge.setText("↺ REPLAY DISPONIBLE");
+                    tvLiveHeroBadge.setText(getString(R.string.main_badge_replay_avail));
                     tvLiveHeroBadge.setTextColor(0xFF38BDF8);
                     tvLiveHeroBadge.setBackgroundColor(0xFF0F243A);
                 } else {
-                    tvLiveHeroBadge.setText("DIFFUSÉ");
+                    tvLiveHeroBadge.setText(getString(R.string.main_badge_aired));
                     tvLiveHeroBadge.setTextColor(0xFF94A3B8);
                     tvLiveHeroBadge.setBackgroundColor(0xFF1E293B);
                 }
                 tvLiveHeroBadge.setVisibility(View.VISIBLE);
             } else if (isFuture) {
-                tvLiveHeroBadge.setText("⏭️ PROCHAINEMENT");
+                tvLiveHeroBadge.setText(getString(R.string.main_badge_upcoming));
                 tvLiveHeroBadge.setTextColor(0xFF94A3B8);
                 tvLiveHeroBadge.setBackgroundColor(0xFF1E293B);
                 tvLiveHeroBadge.setVisibility(View.VISIBLE);
@@ -2119,7 +2119,7 @@ public class MainActivity extends AppCompatActivity {
             if (prog != null && prog.desc != null && !prog.desc.trim().isEmpty()) {
                 tvLiveHeroDesc.setText(prog.desc);
             } else {
-                tvLiveHeroDesc.setText("Naviguez sur la timeline pour explorer les programmes en direct, passés (Replay) et futurs.");
+                tvLiveHeroDesc.setText(getString(R.string.hero_epg_guide_desc));
             }
         }
     }
@@ -2332,7 +2332,7 @@ public class MainActivity extends AppCompatActivity {
 
     void launchPlayerFullscreen() {
         if (activeChannel == null) {
-            Toast.makeText(this, "Sélectionnez d'abord un programme", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, getString(R.string.main_select_program_first), Toast.LENGTH_SHORT).show();
             return;
         }
 
@@ -2356,11 +2356,11 @@ public class MainActivity extends AppCompatActivity {
 
     void launchPlayerFullscreenLive() {
         if (activeChannel == null) {
-            Toast.makeText(this, "Sélectionnez d'abord un programme", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, getString(R.string.main_select_program_first), Toast.LENGTH_SHORT).show();
             return;
         }
         if (activeChannel.streamUrl == null || activeChannel.streamUrl.isEmpty()) {
-            Toast.makeText(this, "Flux vidéo non disponible pour cette chaîne", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, getString(R.string.main_stream_unavailable), Toast.LENGTH_SHORT).show();
             return;
         }
 
@@ -2503,10 +2503,10 @@ public class MainActivity extends AppCompatActivity {
         if (enabled.isEmpty()) {
             List<KeoDatabase.PlaylistItem> all = db.getAllPlaylists();
             if (all.isEmpty()) {
-                Toast.makeText(this, "Veuillez d'abord ajouter une offre IPTV", Toast.LENGTH_LONG).show();
+                Toast.makeText(this, getString(R.string.main_add_offer_first), Toast.LENGTH_LONG).show();
                 showPlaylistsManagerDialog();
             } else {
-                Toast.makeText(this, "Toutes vos offres sont actuellement désactivées", Toast.LENGTH_LONG).show();
+                Toast.makeText(this, getString(R.string.main_all_offers_disabled), Toast.LENGTH_LONG).show();
                 showPlaylistsManagerDialog();
             }
             return;
@@ -2517,7 +2517,7 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
 
-        tvStatusBadge.setText("🔄 Synchro (" + enabled.size() + " offres)...");
+        tvStatusBadge.setText(getString(R.string.main_syncing_multi, enabled.size()));
         tvStatusBadge.setBackgroundColor(0xFF0284C7);
 
         PlaylistManager.syncAllEnabled(enabled, xtreamClient, db, new PlaylistManager.MultiSyncCallback() {
@@ -2530,7 +2530,7 @@ public class MainActivity extends AppCompatActivity {
             public void onAllComplete(int totalLive, int totalVod, int totalSeries, int succeededCount, List<String> errors, String firstTlsError) {
                 runOnUiThread(() -> {
                     if (succeededCount == 0 && firstTlsError != null) {
-                        tvStatusBadge.setText("❌ Erreur");
+                        tvStatusBadge.setText(getString(R.string.main_sync_error_badge));
                         tvStatusBadge.setBackgroundColor(0xFF4C0519);
                         if (!isFinishing() && !isDestroyed()) {
                             showTlsTrustDialog(firstTlsError, MainActivity.this::triggerSync);
@@ -2538,13 +2538,13 @@ public class MainActivity extends AppCompatActivity {
                         return;
                     }
                     if (errors.isEmpty()) {
-                        tvStatusBadge.setText("✅ Prêt (" + totalLive + " TV, " + totalVod + " films, " + totalSeries + " séries)");
+                        tvStatusBadge.setText(getString(R.string.main_ready_counts, totalLive, totalVod, totalSeries));
                         tvStatusBadge.setBackgroundColor(0xFF132E27);
                     } else if (succeededCount > 0) {
-                        tvStatusBadge.setText("⚠️ Partiel (" + succeededCount + "/" + enabled.size() + " offres)");
+                        tvStatusBadge.setText(getString(R.string.main_partial_multi, succeededCount, enabled.size()));
                         tvStatusBadge.setBackgroundColor(0xFF78350F);
                     } else {
-                        tvStatusBadge.setText("❌ Erreur");
+                        tvStatusBadge.setText(getString(R.string.main_sync_error_badge));
                         tvStatusBadge.setBackgroundColor(0xFF4C0519);
                     }
                     if (db != null) db.applyPendingCloudState();
@@ -2552,14 +2552,14 @@ public class MainActivity extends AppCompatActivity {
                     loadLocalData();
                     if (db != null) db.warmUpSearchIndexAsync();
                     if (errors.isEmpty()) {
-                        Toast.makeText(MainActivity.this, "✅ " + succeededCount + " offres synchronisées !", Toast.LENGTH_LONG).show();
+                        Toast.makeText(MainActivity.this, getString(R.string.main_sync_done_multi, succeededCount), Toast.LENGTH_LONG).show();
                     } else if (!isFinishing() && !isDestroyed()) {
                         StringBuilder sb = new StringBuilder();
                         for (String e : errors) sb.append("• ").append(e).append("\n");
                         new AlertDialog.Builder(MainActivity.this)
-                                .setTitle("⚠️ Rapport de synchronisation")
-                                .setMessage(sb.toString().trim() + "\n\nLes autres offres restent utilisables normalement.")
-                                .setPositiveButton("Fermer", null)
+                                .setTitle(getString(R.string.main_sync_report_title))
+                                .setMessage(sb.toString().trim() + getString(R.string.main_sync_report_suffix))
+                                .setPositiveButton(getString(R.string.btn_close), null)
                                 .show();
                     }
                 });
@@ -2569,8 +2569,8 @@ public class MainActivity extends AppCompatActivity {
 
     void triggerSyncSingle(final KeoDatabase.PlaylistItem pl) {
         if (pl == null) return;
-        final String label = (pl.name != null && !pl.name.isEmpty()) ? pl.name : "Offre IPTV";
-        tvStatusBadge.setText("🔄 Synchro " + label + "...");
+        final String label = (pl.name != null && !pl.name.isEmpty()) ? pl.name : getString(R.string.pl_default_name);
+        tvStatusBadge.setText(getString(R.string.main_syncing_single, label));
         tvStatusBadge.setBackgroundColor(0xFF0284C7);
 
         final String[] syncWarning = new String[]{null};
@@ -2590,10 +2590,10 @@ public class MainActivity extends AppCompatActivity {
                 runOnUiThread(() -> {
                     final String warning = syncWarning[0];
                     if (warning == null) {
-                        tvStatusBadge.setText("✅ Prêt (" + liveCount + " chaînes, " + vodCount + " films, " + seriesCount + " séries)");
+                        tvStatusBadge.setText(getString(R.string.main_ready_counts, liveCount, vodCount, seriesCount));
                         tvStatusBadge.setBackgroundColor(0xFF132E27);
                     } else {
-                        tvStatusBadge.setText("⚠️ Partiel (" + liveCount + " chaînes, " + vodCount + " films, " + seriesCount + " séries)");
+                        tvStatusBadge.setText(getString(R.string.main_partial_single, liveCount, vodCount, seriesCount));
                         tvStatusBadge.setBackgroundColor(0xFF78350F);
                     }
                     if (db != null) db.applyPendingCloudState();
@@ -2601,12 +2601,12 @@ public class MainActivity extends AppCompatActivity {
                     loadLocalData();
                     if (db != null) db.warmUpSearchIndexAsync();
                     if (warning == null) {
-                        Toast.makeText(MainActivity.this, "Synchronisation terminée (« " + label + " ») !", Toast.LENGTH_LONG).show();
+                        Toast.makeText(MainActivity.this, getString(R.string.main_sync_done_single, label), Toast.LENGTH_LONG).show();
                     } else if (!isFinishing() && !isDestroyed()) {
                         new AlertDialog.Builder(MainActivity.this)
-                                .setTitle("⚠️ Synchronisation incomplète")
-                                .setMessage(warning + "\n\nLes données précédentes sont conservées.")
-                                .setPositiveButton("Fermer", null)
+                                .setTitle(getString(R.string.main_sync_incomplete_title))
+                                .setMessage(warning + getString(R.string.main_sync_incomplete_suffix))
+                                .setPositiveButton(getString(R.string.btn_close), null)
                                 .show();
                     }
                 });
@@ -2615,7 +2615,7 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public void onError(String error) {
                 runOnUiThread(() -> {
-                    tvStatusBadge.setText("❌ Erreur");
+                    tvStatusBadge.setText(getString(R.string.main_sync_error_badge));
                     tvStatusBadge.setBackgroundColor(0xFF4C0519);
 
                     if (isFinishing() || isDestroyed()) return;
@@ -2624,10 +2624,10 @@ public class MainActivity extends AppCompatActivity {
                         return;
                     }
                     new AlertDialog.Builder(MainActivity.this)
-                            .setTitle("⚠️ Erreur de synchronisation (« " + label + " »)")
-                            .setMessage("Impossible de synchroniser avec le serveur IPTV :\n\n" + error + "\n\n💡 Vérifiez votre connexion ou les paramètres de l'offre.")
-                            .setPositiveButton("Fermer", null)
-                            .setNeutralButton("Gérer mes offres", (dialog, which) -> showPlaylistsManagerDialog())
+                            .setTitle(getString(R.string.main_sync_error_title, label))
+                            .setMessage(getString(R.string.main_sync_error_msg, error))
+                            .setPositiveButton(getString(R.string.btn_close), null)
+                            .setNeutralButton(getString(R.string.btn_header_offers), (dialog, which) -> showPlaylistsManagerDialog())
                             .show();
                 });
             }
@@ -2647,17 +2647,15 @@ public class MainActivity extends AppCompatActivity {
         final String host = sep > 0 ? rest.substring(0, sep) : rest;
         String detail = sep > 0 ? rest.substring(sep + 2) : "";
         new AlertDialog.Builder(this)
-                .setTitle("🔒 Certificat de sécurité non reconnu")
-                .setMessage("Le serveur « " + host + " » présente un certificat HTTPS invalide, expiré ou auto-signé.\n\n"
-                        + "Si vous faites confiance à votre fournisseur IPTV, vous pouvez autoriser ce serveur uniquement. "
-                        + "Sur un réseau non sûr (Wi-Fi public), quelqu'un pourrait alors intercepter vos identifiants IPTV."
-                        + (detail.isEmpty() ? "" : "\n\nDétail technique : " + detail))
-                .setPositiveButton("Faire confiance à ce serveur", (d, w) -> {
+                .setTitle(getString(R.string.main_tls_title))
+                .setMessage(getString(R.string.main_tls_msg, host)
+                        + (detail.isEmpty() ? "" : "\n\n" + detail))
+                .setPositiveButton(getString(R.string.main_tls_trust_btn), (d, w) -> {
                     TlsTrust.trust(MainActivity.this, host);
-                    Toast.makeText(MainActivity.this, "Serveur approuvé : " + host, Toast.LENGTH_SHORT).show();
+                    Toast.makeText(MainActivity.this, getString(R.string.main_tls_trusted_toast, host), Toast.LENGTH_SHORT).show();
                     if (retryAction != null) retryAction.run();
                 })
-                .setNegativeButton("Annuler", null)
+                .setNegativeButton(getString(R.string.btn_cancel), null)
                 .show();
     }
 
@@ -2665,13 +2663,13 @@ public class MainActivity extends AppCompatActivity {
         if (tvHeaderSyncInfo == null) return;
         List<KeoDatabase.PlaylistItem> enabled = db != null ? db.getEnabledPlaylists() : Collections.emptyList();
         if (enabled.size() >= 2) {
-            tvHeaderSyncInfo.setText("📡 " + enabled.size() + " offres actives");
+            tvHeaderSyncInfo.setText(getString(R.string.main_active_offers_count, enabled.size()));
         } else if (pl != null) {
             String exp = (pl.expDate != null && !pl.expDate.isEmpty()) ? " • Exp: " + pl.expDate : "";
             String sub = "m3u".equalsIgnoreCase(pl.type) ? "M3U" : (pl.username != null ? pl.username : "");
             tvHeaderSyncInfo.setText(pl.name + (sub.isEmpty() ? "" : " (" + sub + ")") + exp);
         } else {
-            tvHeaderSyncInfo.setText("Aucune offre configurée");
+            tvHeaderSyncInfo.setText(getString(R.string.main_no_account));
         }
     }
 
@@ -2767,7 +2765,7 @@ public class MainActivity extends AppCompatActivity {
             }
 
             TextView tv = new TextView(this);
-            tv.setText(isAll ? ("🌐 Toutes (" + enabled.size() + ")") : pl.name);
+            tv.setText(isAll ? getString(R.string.main_all_offers_count, enabled.size()) : pl.name);
             tv.setTextColor(isSelected ? Color.WHITE : 0xFFCBD5E1);
             tv.setTextSize(11f);
             tv.setTypeface(isSelected ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);

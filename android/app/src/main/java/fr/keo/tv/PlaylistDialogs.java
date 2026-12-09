@@ -108,7 +108,7 @@ final class PlaylistDialogs {
             headerRow.setGravity(Gravity.CENTER_VERTICAL);
 
             TextView tvTitle = new TextView(host);
-            tvTitle.setText("📡 MES OFFRES IPTV (" + playlists.size() + ")");
+            tvTitle.setText(host.getString(R.string.pl_title, playlists.size()));
             tvTitle.setTextSize(16.5f);
             tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
             tvTitle.setTextColor(Color.WHITE);
@@ -119,14 +119,14 @@ final class PlaylistDialogs {
                 dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             }
 
-            Button btnSyncAll = createSmallActionButton("🔄 Tout synchro", 0xFF0284C7, v -> {
+            Button btnSyncAll = createSmallActionButton(host.getString(R.string.pl_sync_all), 0xFF0284C7, v -> {
                 suppressRestore[0] = true;
                 dialog.dismiss();
                 host.triggerSync();
             });
             headerRow.addView(btnSyncAll);
 
-            Button btnCloud = createSmallActionButton("☁️ Cloud", 0xFF1E293B, v -> {
+            Button btnCloud = createSmallActionButton(host.getString(R.string.pl_cloud_btn), 0xFF1E293B, v -> {
                 suppressRestore[0] = true;
                 dialog.dismiss();
                 host.showCloudSyncDialog(returnToSettingsIndex);
@@ -138,7 +138,7 @@ final class PlaylistDialogs {
             root.addView(headerRow);
 
             TextView tvSub = new TextView(host);
-            tvSub.setText("Gérez plusieurs abonnements Xtream ou playlists M3U. Les favoris sont partagés entre toutes vos offres actives.");
+            tvSub.setText(host.getString(R.string.pl_sub));
             tvSub.setTextColor(0xFF94A3B8);
             tvSub.setTextSize(11.5f);
             tvSub.setPadding(0, host.dpToPx(4), 0, host.dpToPx(12));
@@ -150,7 +150,7 @@ final class PlaylistDialogs {
 
             if (playlists.isEmpty()) {
                 TextView emptyTv = new TextView(host);
-                emptyTv.setText("Aucune offre IPTV enregistrée pour le moment.\nAjoutez un abonnement Xtream ou une URL M3U ci-dessous, ou connectez-vous à votre compte Cloud.");
+                emptyTv.setText(host.getString(R.string.pl_empty));
                 emptyTv.setTextColor(0xFFCBD5E1);
                 emptyTv.setTextSize(12.5f);
                 emptyTv.setPadding(host.dpToPx(12), host.dpToPx(18), host.dpToPx(12), host.dpToPx(18));
@@ -185,7 +185,7 @@ final class PlaylistDialogs {
                     topInfo.addView(dot, dotLp);
 
                     TextView tvName = new TextView(host);
-                    tvName.setText((pl.name != null && !pl.name.isEmpty()) ? pl.name : "Offre IPTV");
+                    tvName.setText((pl.name != null && !pl.name.isEmpty()) ? pl.name : host.getString(R.string.pl_default_name));
                     tvName.setTextColor(pl.enabled ? Color.WHITE : 0xFF94A3B8);
                     tvName.setTextSize(14f);
                     tvName.setTypeface(Typeface.DEFAULT_BOLD);
@@ -201,7 +201,7 @@ final class PlaylistDialogs {
                     topInfo.addView(tvTypeBadge);
 
                     TextView tvStateBadge = new TextView(host);
-                    tvStateBadge.setText(pl.enabled ? "● Active" : "⏸ Désactivée");
+                    tvStateBadge.setText(host.getString(pl.enabled ? R.string.pl_state_active : R.string.pl_state_disabled));
                     tvStateBadge.setTextColor(pl.enabled ? 0xFF34D399 : 0xFF94A3B8);
                     tvStateBadge.setTextSize(10.5f);
                     tvStateBadge.setTypeface(Typeface.DEFAULT_BOLD);
@@ -238,7 +238,7 @@ final class PlaylistDialogs {
                     actRow.setOrientation(LinearLayout.HORIZONTAL);
                     actRow.setGravity(Gravity.CENTER_VERTICAL);
 
-                    Button btnSyncOne = createSmallActionButton("🔄 Synchro", 0xFF0369A1, v -> {
+                    Button btnSyncOne = createSmallActionButton(host.getString(R.string.pl_sync_one), 0xFF0369A1, v -> {
                         suppressRestore[0] = true;
                         dialog.dismiss();
                         if (!pl.enabled) {
@@ -248,7 +248,7 @@ final class PlaylistDialogs {
                     });
                     actRow.addView(btnSyncOne);
 
-                    Button btnEdit = createSmallActionButton("✏️ Modifier", 0xFF1E293B, v -> {
+                    Button btnEdit = createSmallActionButton(host.getString(R.string.pl_edit), 0xFF1E293B, v -> {
                         suppressRestore[0] = true;
                         dialog.dismiss();
                         showAddOrEditPlaylistDialog(pl, returnToSettingsIndex);
@@ -258,7 +258,7 @@ final class PlaylistDialogs {
                     mLp.setMarginStart(host.dpToPx(6));
                     actRow.addView(btnEdit, mLp);
 
-                    Button btnToggle = createSmallActionButton(pl.enabled ? "⏸ Désactiver" : "▶ Activer", 0xFF1E293B, v -> {
+                    Button btnToggle = createSmallActionButton(host.getString(pl.enabled ? R.string.pl_disable : R.string.pl_enable), 0xFF1E293B, v -> {
                         suppressRestore[0] = true;
                         dialog.dismiss();
                         host.db.setPlaylistEnabled(pl.id, !pl.enabled);
@@ -269,11 +269,11 @@ final class PlaylistDialogs {
                     });
                     actRow.addView(btnToggle, new LinearLayout.LayoutParams(mLp));
 
-                    Button btnDel = createSmallActionButton("🗑 Supprimer", 0xFF7F1D1D, v -> {
+                    Button btnDel = createSmallActionButton(host.getString(R.string.pl_delete), 0xFF7F1D1D, v -> {
                         new AlertDialog.Builder(host)
-                                .setTitle("Supprimer « " + pl.name + " » ?")
-                                .setMessage("Les chaînes et bouquets en cache de cette offre seront retirés de l'appareil.")
-                                .setPositiveButton("Supprimer", (d2, w2) -> {
+                                .setTitle(host.getString(R.string.pl_del_title, pl.name))
+                                .setMessage(host.getString(R.string.pl_del_msg))
+                                .setPositiveButton(host.getString(R.string.pl_delete).replace("🗑 ", ""), (d2, w2) -> {
                                     suppressRestore[0] = true;
                                     dialog.dismiss();
                                     host.db.deletePlaylist(pl.id);
@@ -283,7 +283,7 @@ final class PlaylistDialogs {
                                     host.pushAccountsToCloud(false);
                                     host.showPlaylistsManagerDialog(returnToSettingsIndex);
                                 })
-                                .setNegativeButton("Annuler", null)
+                                .setNegativeButton(host.getString(R.string.btn_cancel), null)
                                 .show();
                     });
                     actRow.addView(btnDel, new LinearLayout.LayoutParams(mLp));
@@ -309,14 +309,14 @@ final class PlaylistDialogs {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             fLp.topMargin = host.dpToPx(10);
 
-            Button btnAdd = createSmallActionButton("➕ Ajouter une offre IPTV", 0xFF0284C7, v -> {
+            Button btnAdd = createSmallActionButton(host.getString(R.string.pl_add_btn), 0xFF0284C7, v -> {
                 suppressRestore[0] = true;
                 dialog.dismiss();
                 showAddOrEditPlaylistDialog(null, returnToSettingsIndex);
             });
             footer.addView(btnAdd, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
 
-            Button btnClose = createSmallActionButton("Fermer", 0xFF1E293B, v -> dialog.dismiss());
+            Button btnClose = createSmallActionButton(host.getString(R.string.btn_close), 0xFF1E293B, v -> dialog.dismiss());
             LinearLayout.LayoutParams clLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             clLp.setMarginStart(host.dpToPx(10));
@@ -387,8 +387,8 @@ final class PlaylistDialogs {
             // Type toggle row: Xtream Codes vs Playlist M3U
             LinearLayout typeRow = new LinearLayout(host);
             typeRow.setOrientation(LinearLayout.HORIZONTAL);
-            final Button btnTypeXtream = createSmallActionButton("📡 Xtream Codes", 0xFF0284C7, null);
-            final Button btnTypeM3u = createSmallActionButton("🔗 Playlist M3U (URL)", 0xFF1E293B, null);
+            final Button btnTypeXtream = createSmallActionButton(host.getString(R.string.pl_xtream_btn), 0xFF0284C7, null);
+            final Button btnTypeM3u = createSmallActionButton(host.getString(R.string.pl_m3u_btn), 0xFF1E293B, null);
             LinearLayout.LayoutParams tLp1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             tLp1.setMarginEnd(host.dpToPx(6));
             LinearLayout.LayoutParams tLp2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -397,7 +397,7 @@ final class PlaylistDialogs {
             layout.addView(typeRow);
 
             final EditText etName = new EditText(host);
-            etName.setHint("Nom de l'offre (ex: Offre Maison, Backup Sport)");
+            etName.setHint(host.getString(R.string.pl_name_hint));
             etName.setText(isEdit && existing.name != null ? existing.name : "");
             etName.setTextColor(Color.WHITE);
             etName.setHintTextColor(0xFF94A3B8);
@@ -406,7 +406,7 @@ final class PlaylistDialogs {
 
             // Color swatch picker
             TextView tvColorLbl = new TextView(host);
-            tvColorLbl.setText("Couleur d'identification :");
+            tvColorLbl.setText(host.getString(R.string.pl_color_lbl));
             tvColorLbl.setTextColor(0xFF94A3B8);
             tvColorLbl.setTextSize(11f);
             tvColorLbl.setPadding(0, host.dpToPx(8), 0, host.dpToPx(4));
@@ -452,7 +452,7 @@ final class PlaylistDialogs {
             xtreamContainer.setOrientation(LinearLayout.VERTICAL);
 
             final EditText etUrl = new EditText(host);
-            etUrl.setHint("URL du serveur (ex: http://domaine.xyz:8080)");
+            etUrl.setHint(host.getString(R.string.pl_url_hint));
             etUrl.setText(isEdit && existing.serverUrl != null && !"m3u".equalsIgnoreCase(existing.type) ? existing.serverUrl : "");
             etUrl.setTextColor(Color.WHITE);
             etUrl.setHintTextColor(0xFF94A3B8);
@@ -460,7 +460,7 @@ final class PlaylistDialogs {
             xtreamContainer.addView(etUrl);
 
             final EditText etUser = new EditText(host);
-            etUser.setHint("Identifiant Xtream");
+            etUser.setHint(host.getString(R.string.pl_user_hint));
             etUser.setText(isEdit && existing.username != null ? existing.username : "");
             etUser.setTextColor(Color.WHITE);
             etUser.setHintTextColor(0xFF94A3B8);
@@ -468,7 +468,7 @@ final class PlaylistDialogs {
             xtreamContainer.addView(etUser);
 
             final EditText etPass = new EditText(host);
-            etPass.setHint("Mot de passe Xtream");
+            etPass.setHint(host.getString(R.string.pl_pass_hint));
             etPass.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
             etPass.setText(isEdit && existing.password != null ? existing.password : "");
             etPass.setTextColor(Color.WHITE);
@@ -482,7 +482,7 @@ final class PlaylistDialogs {
             m3uContainer.setOrientation(LinearLayout.VERTICAL);
 
             final EditText etM3uUrl = new EditText(host);
-            etM3uUrl.setHint("URL du fichier M3U (ex: https://.../playlist.m3u)");
+            etM3uUrl.setHint(host.getString(R.string.pl_m3u_hint));
             String preM3u = "";
             if (isEdit && "m3u".equalsIgnoreCase(existing.type)) {
                 preM3u = (existing.m3uUrl != null && !existing.m3uUrl.isEmpty()) ? existing.m3uUrl : (existing.serverUrl != null ? existing.serverUrl : "");
@@ -494,7 +494,7 @@ final class PlaylistDialogs {
             m3uContainer.addView(etM3uUrl);
 
             final EditText etEpgUrl = new EditText(host);
-            etEpgUrl.setHint("URL EPG XMLTV (facultatif)");
+            etEpgUrl.setHint(host.getString(R.string.pl_epg_hint));
             etEpgUrl.setText(isEdit && existing.epgUrl != null ? existing.epgUrl : "");
             etEpgUrl.setTextColor(Color.WHITE);
             etEpgUrl.setHintTextColor(0xFF94A3B8);
@@ -504,7 +504,7 @@ final class PlaylistDialogs {
 
             // HTTP Security warning
             final TextView tvHttpWarn = new TextView(host);
-            tvHttpWarn.setText("⚠️ Connexion non chiffrée (http) : utilisez https si votre fournisseur le propose.");
+            tvHttpWarn.setText(host.getString(R.string.pl_http_warn));
             tvHttpWarn.setTextColor(0xFFFBBF24);
             tvHttpWarn.setTextSize(11f);
             tvHttpWarn.setPadding(0, host.dpToPx(6), 0, host.dpToPx(6));
@@ -538,9 +538,9 @@ final class PlaylistDialogs {
             etM3uUrl.addTextChangedListener(httpWatcher);
 
             AlertDialog dlg = new AlertDialog.Builder(host)
-                    .setTitle(isEdit ? "✏️ Modifier l'offre IPTV" : "➕ Ajouter une offre IPTV")
+                    .setTitle(host.getString(isEdit ? R.string.pl_edit_title : R.string.pl_add_title))
                     .setView(sv)
-                    .setPositiveButton("Enregistrer & Synchro", (d, w) -> {
+                    .setPositiveButton(host.getString(R.string.pl_save_sync_btn), (d, w) -> {
                         boolean isM3uMode = "m3u".equals(selectedType[0]);
                         String name = etName.getText().toString().trim();
                         KeoDatabase.PlaylistItem item = new KeoDatabase.PlaylistItem();
@@ -553,7 +553,7 @@ final class PlaylistDialogs {
                         if (isM3uMode) {
                             String m3u = etM3uUrl.getText().toString().trim();
                             if (m3u.isEmpty()) {
-                                Toast.makeText(host, "L'URL M3U est requise", Toast.LENGTH_SHORT).show();
+                                Toast.makeText(host, host.getString(R.string.pl_err_m3u_req), Toast.LENGTH_SHORT).show();
                                 return;
                             }
                             item.name = name.isEmpty() ? "Playlist M3U" : name;
@@ -567,10 +567,10 @@ final class PlaylistDialogs {
                             String user = etUser.getText().toString().trim();
                             String pass = etPass.getText().toString().trim();
                             if (url.isEmpty() || user.isEmpty() || pass.isEmpty()) {
-                                Toast.makeText(host, "Serveur, identifiant et mot de passe requis", Toast.LENGTH_SHORT).show();
+                                Toast.makeText(host, host.getString(R.string.pl_err_xtream_req), Toast.LENGTH_SHORT).show();
                                 return;
                             }
-                            item.name = name.isEmpty() ? "Abonnement Xtream" : name;
+                            item.name = name.isEmpty() ? host.getString(R.string.main_default_subscription) : name;
                             item.serverUrl = url;
                             item.username = user;
                             item.password = pass;
@@ -582,7 +582,7 @@ final class PlaylistDialogs {
                         host.pushAccountsToCloud(false);
                         host.triggerSyncSingle(item);
                     })
-                    .setNegativeButton("Retour", null)
+                    .setNegativeButton(host.getString(R.string.btn_back), null)
                     .create();
             dlg.setOnDismissListener(d -> {
                 if (!suppressReturn[0]) {

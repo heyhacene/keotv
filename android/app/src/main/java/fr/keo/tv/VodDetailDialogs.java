@@ -528,13 +528,13 @@ final class VodDetailDialogs {
             Runnable updatePlayButtons = () -> {
                 long pos = savedPosHolder[0];
                 if (pos > 15000L) {
-                    btnPlay.setText("▶ Reprendre (" + formatPlaybackTime(pos) + ")");
+                    btnPlay.setText(host.getString(R.string.vod_resume_fmt, formatPlaybackTime(pos)));
                     if (btnRestart != null) {
                         btnRestart.setVisibility(View.VISIBLE);
-                        btnRestart.setText("↺ Recommencer du début");
+                        btnRestart.setText(host.getString(R.string.vod_restart_beginning));
                     }
                 } else {
-                    btnPlay.setText("▶ Regarder le Film");
+                    btnPlay.setText(host.getString(R.string.vod_watch_movie));
                     if (btnRestart != null) {
                         btnRestart.setVisibility(View.GONE);
                     }
@@ -655,20 +655,20 @@ final class VodDetailDialogs {
                 if (savedPosHolder[0] > 15000L) {
                     new AlertDialog.Builder(host)
                             .setTitle(tvTitle.getText().toString())
-                            .setMessage("Options de lecture du film :")
-                            .setPositiveButton("↺ Recommencer du début", (d, which) -> {
+                            .setMessage(host.getString(R.string.vod_movie_play_opts))
+                            .setPositiveButton(host.getString(R.string.vod_restart_beginning), (d, which) -> {
                                 host.prePlayerSnapshot = snap;
                                 host.suppressNextDialogDismissRestore = true;
                                 dialog.dismiss();
                                 launchMoviePlayer(streamUrlHolder[0], tvTitle.getText().toString(), true);
                             })
-                            .setNegativeButton("▶ Reprendre (" + formatPlaybackTime(savedPosHolder[0]) + ")", (d, which) -> {
+                            .setNegativeButton(host.getString(R.string.vod_resume_fmt, formatPlaybackTime(savedPosHolder[0])), (d, which) -> {
                                 host.prePlayerSnapshot = snap;
                                 host.suppressNextDialogDismissRestore = true;
                                 dialog.dismiss();
                                 launchMoviePlayer(streamUrlHolder[0], tvTitle.getText().toString(), false);
                             })
-                            .setNeutralButton("Annuler", null)
+                            .setNeutralButton(host.getString(R.string.btn_cancel), null)
                             .show();
                     return true;
                 }
@@ -684,12 +684,12 @@ final class VodDetailDialogs {
                 });
             }
 
-            btnFav.setText(movieItem.isFav ? "★ Retirer favori" : "⭐ Favori");
+            btnFav.setText(host.getString(movieItem.isFav ? R.string.vod_btn_unfav : R.string.vod_btn_fav));
             btnFav.setOnClickListener(v -> {
                 host.db.toggleFavorite(movieItem.id);
                 movieItem.isFav = !movieItem.isFav;
-                btnFav.setText(movieItem.isFav ? "★ Retirer favori" : "⭐ Favori");
-                Toast.makeText(host, movieItem.isFav ? "Ajouté aux favoris" : "Retiré des favoris", Toast.LENGTH_SHORT).show();
+                btnFav.setText(host.getString(movieItem.isFav ? R.string.vod_btn_unfav : R.string.vod_btn_fav));
+                Toast.makeText(host, host.getString(movieItem.isFav ? R.string.vod_fav_added : R.string.vod_fav_removed), Toast.LENGTH_SHORT).show();
                 host.pushAccountsToCloud(false);
             });
 
@@ -802,7 +802,7 @@ final class VodDetailDialogs {
                     btnResume.setVisibility(View.VISIBLE);
                     String shortTitle = savedTitle.replace(seriesItem.name, "").replaceAll("^\\s*-\\s*", "").trim();
                     if (shortTitle.isEmpty()) shortTitle = savedTitle;
-                    btnResume.setText("▶ Reprendre : " + shortTitle + " (" + formatPlaybackTime(savedPos) + ")");
+                    btnResume.setText(host.getString(R.string.vod_resume_series_fmt, shortTitle, formatPlaybackTime(savedPos)));
                     btnResume.setOnClickListener(v -> {
                         host.prePlayerSnapshot = snap;
                         host.suppressNextDialogDismissRestore = true;
@@ -822,8 +822,8 @@ final class VodDetailDialogs {
                     btnResume.setOnLongClickListener(v -> {
                         new AlertDialog.Builder(host)
                                 .setTitle(seriesItem.name)
-                                .setMessage("Options de reprise de la série :")
-                                .setPositiveButton("↺ Recommencer cet épisode", (d, which) -> {
+                                .setMessage(host.getString(R.string.vod_series_resume_opts))
+                                .setPositiveButton(host.getString(R.string.vod_restart_episode), (d, which) -> {
                                     host.prePlayerSnapshot = snap;
                                     host.suppressNextDialogDismissRestore = true;
                                     dialog.dismiss();
@@ -840,10 +840,10 @@ final class VodDetailDialogs {
                                     Intent intent = new Intent(host, PlayerActivity.class);
                                     host.startActivity(intent);
                                 })
-                                .setNegativeButton("▶ Reprendre (" + formatPlaybackTime(savedPos) + ")", (d, which) -> {
+                                .setNegativeButton(host.getString(R.string.vod_resume_fmt, formatPlaybackTime(savedPos)), (d, which) -> {
                                     btnResume.performClick();
                                 })
-                                .setNeutralButton("Annuler", null)
+                                .setNeutralButton(host.getString(R.string.btn_cancel), null)
                                 .show();
                         return true;
                     });
@@ -856,12 +856,12 @@ final class VodDetailDialogs {
 
             // Favorites button
             if (btnFav != null) {
-                btnFav.setText(seriesItem.isFav ? "★ Retirer favori" : "⭐ Favori");
+                btnFav.setText(host.getString(seriesItem.isFav ? R.string.vod_btn_unfav : R.string.vod_btn_fav));
                 btnFav.setOnClickListener(v -> {
                     host.db.toggleFavorite(seriesItem.id);
                     seriesItem.isFav = !seriesItem.isFav;
-                    btnFav.setText(seriesItem.isFav ? "★ Retirer favori" : "⭐ Favori");
-                    Toast.makeText(host, seriesItem.isFav ? "Ajouté aux favoris" : "Retiré des favoris", Toast.LENGTH_SHORT).show();
+                    btnFav.setText(host.getString(seriesItem.isFav ? R.string.vod_btn_unfav : R.string.vod_btn_fav));
+                    Toast.makeText(host, host.getString(seriesItem.isFav ? R.string.vod_fav_added : R.string.vod_fav_removed), Toast.LENGTH_SHORT).show();
                     host.pushAccountsToCloud(false);
                 });
             }
@@ -947,7 +947,7 @@ final class VodDetailDialogs {
                         List<String> seasonKeys = new ArrayList<>(episodesObj.keySet());
 
                         if (seasonKeys.isEmpty()) {
-                            tvPlot.setText("Aucun épisode disponible pour cette série.");
+                            tvPlot.setText(host.getString(R.string.vod_no_episodes));
                             return;
                         }
 
@@ -956,7 +956,8 @@ final class VodDetailDialogs {
                             final int sIdx = s;
                             final String seasonKey = seasonKeys.get(s);
                             Button btnSeason = new Button(host);
-                            btnSeason.setText("Saison " + seasonKey);
+                            btnSeason.setText(host.getString(R.string.vod_season_fmt)
+                                    .replace("%1$d", seasonKey));
                             btnSeason.setTextSize(11);
                             btnSeason.setTextColor(0xFFFFFFFF);
                             btnSeason.setBackgroundResource(R.drawable.bg_tab_selector);

@@ -577,7 +577,7 @@ public class PlayerActivity extends AppCompatActivity {
 
         // Skip intro button (Strictly Series episodes only, bottom right, auto-hides after 7s)
         skipIntroBtn = new TextView(this);
-        skipIntroBtn.setText("⏩  Passer l'intro (+85s)");
+        skipIntroBtn.setText(getString(R.string.player_skip_intro));
         skipIntroBtn.setTextColor(Color.WHITE);
         skipIntroBtn.setTextSize(14f);
         skipIntroBtn.setTypeface(Typeface.DEFAULT_BOLD);
@@ -1355,7 +1355,7 @@ public class PlayerActivity extends AppCompatActivity {
 
         player.setMediaItems(items, start, startPosMs);
         if (startPosMs > 15000L && badgeView != null) {
-            badgeView.setText("▶ REPRISE À " + formatTimeMs(startPosMs));
+            badgeView.setText(getString(R.string.player_resumed_at, formatTimeMs(startPosMs)));
         }
 
         playerListener = new Player.Listener() {
@@ -1387,7 +1387,7 @@ public class PlayerActivity extends AppCompatActivity {
                         if (savedEpPos > 15000L && player.getCurrentPosition() < 5000L) {
                             player.seekTo(savedEpPos);
                             if (badgeView != null) {
-                                badgeView.setText("▶ REPRISE À " + formatTimeMs(savedEpPos));
+                                badgeView.setText(getString(R.string.player_resumed_at, formatTimeMs(savedEpPos)));
                             }
                         }
                     }
@@ -2279,7 +2279,7 @@ public class PlayerActivity extends AppCompatActivity {
         } else if (cause != null && cause.getMessage() != null) {
             details += " - " + cause.getMessage();
         }
-        errorView.setText("Impossible de lire ce flux\n" + details + "\n\nAppuyez sur OK pour réessayer ou Retour pour quitter");
+        errorView.setText(getString(R.string.player_err_title) + "\n" + details + "\n\n" + getString(R.string.player_err_retry_hint));
         errorView.setVisibility(View.VISIBLE);
     }
 

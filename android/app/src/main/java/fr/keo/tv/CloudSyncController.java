@@ -96,8 +96,8 @@ final class CloudSyncController {
 
             TextView tvInfo = new TextView(host);
             String infoText = hasSession
-                    ? "Session Cloud active pour : " + lastUser + "\n\nVous pouvez restaurer ou sauvegarder directement, ou saisir vos identifiants pour changer de compte."
-                    : "Synchronisez vos abonnements Xtream, favoris, bouquets/chaînes masqués, positions VOD et réglages avec votre compte personnel Supabase Auth.";
+                    ? host.getString(R.string.cloud_session_active_fmt, lastUser)
+                    : host.getString(R.string.cloud_session_intro);
             tvInfo.setText(infoText);
             tvInfo.setTextColor(0xFFCBD5E1);
             tvInfo.setTextSize(12);
@@ -105,7 +105,7 @@ final class CloudSyncController {
             layout.addView(tvInfo);
 
             final EditText etUser = new EditText(host);
-            etUser.setHint("Adresse email");
+            etUser.setHint(host.getString(R.string.cloud_email_hint));
             etUser.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
             etUser.setText(lastUser);
             etUser.setTextColor(0xFFFFFFFF);
@@ -114,7 +114,7 @@ final class CloudSyncController {
             layout.addView(etUser);
 
             final EditText etPass = new EditText(host);
-            etPass.setHint(hasSession ? "Mot de passe (laisser vide si déjà connecté)" : "Mot de passe (min. 6 caractères)");
+            etPass.setHint(host.getString(hasSession ? R.string.cloud_pass_optional_hint : R.string.cloud_pass_min_hint));
             etPass.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
             etPass.setTextColor(0xFFFFFFFF);
             etPass.setHintTextColor(0xFF94A3B8);
@@ -122,7 +122,7 @@ final class CloudSyncController {
             layout.addView(etPass);
 
             final Button btnSignUp = new Button(host);
-            btnSignUp.setText("➕ Créer un compte Cloud");
+            btnSignUp.setText(host.getString(R.string.cloud_signup_btn));
             btnSignUp.setTextColor(0xFFFFFFFF);
             btnSignUp.setBackgroundColor(0xFF1E293B);
             LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(
@@ -132,60 +132,60 @@ final class CloudSyncController {
             layout.addView(btnSignUp);
 
             final AlertDialog dialog = new AlertDialog.Builder(host)
-                    .setTitle("☁️ Synchronisation Cloud Sécurisée")
+                    .setTitle(host.getString(R.string.cloud_title))
                     .setView(layout)
-                    .setPositiveButton("☁️ Connexion & Restaurer", (d, which) -> {
+                    .setPositiveButton(host.getString(R.string.cloud_login_restore_btn), (d, which) -> {
                         String ident = etUser.getText().toString().trim();
                         String pass = etPass.getText().toString().trim();
 
                         if (!pass.isEmpty()) {
                             if (ident.isEmpty() || !ident.contains("@")) {
-                                Toast.makeText(host, "Veuillez entrer une adresse email valide", Toast.LENGTH_SHORT).show();
+                                Toast.makeText(host, host.getString(R.string.cloud_err_email), Toast.LENGTH_SHORT).show();
                                 return;
                             }
                             host.pullAccountsFromCloud(ident, pass);
                         } else if (hasSession) {
                             host.pullAccountsFromCloud(lastUser, "");
                         } else {
-                            Toast.makeText(host, "Veuillez saisir votre email et votre mot de passe", Toast.LENGTH_SHORT).show();
+                            Toast.makeText(host, host.getString(R.string.cloud_err_creds), Toast.LENGTH_SHORT).show();
                         }
                     })
-                    .setNeutralButton("⬆️ Sauvegarder vers Cloud", (d, which) -> {
+                    .setNeutralButton(host.getString(R.string.cloud_backup_btn), (d, which) -> {
                         final String ident = etUser.getText().toString().trim();
                         final String pass = etPass.getText().toString().trim();
                         if (!pass.isEmpty()) {
                             if (ident.isEmpty() || !ident.contains("@")) {
-                                Toast.makeText(host, "Veuillez entrer une adresse email valide", Toast.LENGTH_SHORT).show();
+                                Toast.makeText(host, host.getString(R.string.cloud_err_email), Toast.LENGTH_SHORT).show();
                                 return;
                             }
-                            Toast.makeText(host, "Connexion et sauvegarde Cloud...", Toast.LENGTH_SHORT).show();
+                            Toast.makeText(host, host.getString(R.string.cloud_connecting), Toast.LENGTH_SHORT).show();
                             CloudSyncManager.runAsync(() -> {
                                 String[] authRes = CloudSyncManager.authenticate(host, ident, pass, false);
                                 if (authRes[0] == null) {
-                                    host.runOnUiThread(() -> Toast.makeText(host, "❌ Connexion échouée : " + authRes[2], Toast.LENGTH_LONG).show());
+                                    host.runOnUiThread(() -> Toast.makeText(host, host.getString(R.string.cloud_login_fail, authRes[2]), Toast.LENGTH_LONG).show());
                                     return;
                                 }
                                 host.pushAccountsToCloud(true);
                             });
                         } else if (hasSession) {
-                            Toast.makeText(host, "Envoi de la sauvegarde Cloud...", Toast.LENGTH_SHORT).show();
+                            Toast.makeText(host, host.getString(R.string.cloud_pushing), Toast.LENGTH_SHORT).show();
                             host.pushAccountsToCloud(true);
                         } else {
-                            Toast.makeText(host, "Connectez-vous ou créez un compte Cloud d'abord.", Toast.LENGTH_SHORT).show();
+                            Toast.makeText(host, host.getString(R.string.cloud_connect_first), Toast.LENGTH_SHORT).show();
                         }
                     })
-                    .setNegativeButton("Annuler", null)
+                    .setNegativeButton(host.getString(R.string.btn_cancel), null)
                     .create();
 
             btnSignUp.setOnClickListener(v -> {
                 String ident = etUser.getText().toString().trim();
                 String pass = etPass.getText().toString().trim();
                 if (ident.isEmpty() || !ident.contains("@")) {
-                    Toast.makeText(host, "Veuillez entrer une adresse email valide", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(host, host.getString(R.string.cloud_err_email), Toast.LENGTH_SHORT).show();
                     return;
                 }
                 if (pass.length() < 6) {
-                    Toast.makeText(host, "Le mot de passe doit comporter au moins 6 caractères", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(host, host.getString(R.string.cloud_err_pass_len), Toast.LENGTH_SHORT).show();
                     return;
                 }
                 dialog.dismiss();
@@ -206,22 +206,22 @@ final class CloudSyncController {
     }
 
     private void signUpAndSyncCloud(final String email, final String password) {
-        if (host.tvStatusBadge != null) host.tvStatusBadge.setText("⏳ Création compte...");
-        Toast.makeText(host, "Création du compte Cloud pour '" + email + "'...", Toast.LENGTH_SHORT).show();
+        if (host.tvStatusBadge != null) host.tvStatusBadge.setText(host.getString(R.string.cloud_creating_badge));
+        Toast.makeText(host, host.getString(R.string.cloud_creating_toast, email), Toast.LENGTH_SHORT).show();
         CloudSyncManager.runAsync(() -> {
             String[] authRes = CloudSyncManager.authenticate(host, email, password, true);
             if ("CONFIRM_EMAIL".equals(authRes[2])) {
                 host.runOnUiThread(() -> {
-                    if (host.tvStatusBadge != null) host.tvStatusBadge.setText("📧 Confirmer email");
-                    Toast.makeText(host, "Compte créé ! Vérifiez votre boîte mail pour confirmer puis reconnectez-vous.", Toast.LENGTH_LONG).show();
+                    if (host.tvStatusBadge != null) host.tvStatusBadge.setText(host.getString(R.string.cloud_confirm_badge));
+                    Toast.makeText(host, host.getString(R.string.cloud_confirm_toast), Toast.LENGTH_LONG).show();
                 });
                 return;
             }
             if (authRes[0] == null) {
                 final String errMsg = authRes[2];
                 host.runOnUiThread(() -> {
-                    if (host.tvStatusBadge != null) host.tvStatusBadge.setText("❌ Erreur");
-                    Toast.makeText(host, "❌ Création impossible : " + errMsg, Toast.LENGTH_LONG).show();
+                    if (host.tvStatusBadge != null) host.tvStatusBadge.setText(host.getString(R.string.cloud_create_err_badge));
+                    Toast.makeText(host, host.getString(R.string.cloud_create_fail, errMsg), Toast.LENGTH_LONG).show();
                 });
                 return;
             }
@@ -229,7 +229,7 @@ final class CloudSyncController {
                 if (host.tvHeaderSyncInfo != null) {
                     host.tvHeaderSyncInfo.setText("☁️ " + email.trim().toLowerCase());
                 }
-                Toast.makeText(host, "✅ Compte Cloud créé ! Sauvegarde en cours...", Toast.LENGTH_SHORT).show();
+                Toast.makeText(host, host.getString(R.string.cloud_created_saving), Toast.LENGTH_SHORT).show();
             });
             host.pushAccountsToCloud(true);
         });

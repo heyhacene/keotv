@@ -100,7 +100,7 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="RÉSUMÉ"
+            android:text="@string/vod_summary_header"
             android:textColor="#64748B"
             android:textSize="10sp"
             android:textStyle="bold"
@@ -121,7 +121,7 @@
                 android:textColor="#CBD5E1"
                 android:textSize="12sp"
                 android:lineSpacingExtra="3dp"
-                android:text="Chargement des informations de la série..." />
+                android:text="@string/vod_loading_series" />
 
         </ScrollView>
 
@@ -130,7 +130,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:text="ACTEURS (cliquez pour voir ses films &amp; séries) :"
+            android:text="@string/vod_credits_series_hint"
             android:textColor="#38BDF8"
             android:textSize="10sp"
             android:textStyle="bold"
@@ -157,7 +157,7 @@
                     android:layout_height="wrap_content"
                     android:textColor="#64748B"
                     android:textSize="11sp"
-                    android:text="Chargement des acteurs..." />
+                    android:text="@string/vod_loading_cast" />
 
             </LinearLayout>
 
@@ -175,7 +175,7 @@
                 android:layout_width="0dp"
                 android:layout_height="36dp"
                 android:layout_weight="1"
-                android:text="🔍 Rechercher"
+                android:text="@string/vod_search_short"
                 android:textColor="#94A3B8"
                 android:textSize="11sp"
                 android:background="@drawable/bg_button_selector"
@@ -188,7 +188,7 @@
                 android:id="@+id/btn_fav_series"
                 android:layout_width="wrap_content"
                 android:layout_height="36dp"
-                android:text="⭐ Favori"
+                android:text="@string/vod_btn_fav"
                 android:textColor="#F8FAFC"
                 android:textSize="11sp"
                 android:background="@drawable/bg_button_selector"
@@ -228,7 +228,7 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="SAISONS DISPONIBLES"
+            android:text="@string/vod_seasons_header"
             android:textColor="#64748B"
             android:textSize="10sp"
             android:textStyle="bold"
@@ -254,7 +254,7 @@
             android:id="@+id/tv_episodes_header"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="ÉPISODES"
+            android:text="@string/vod_episodes_header"
             android:textColor="#64748B"
             android:textSize="10sp"
             android:textStyle="bold"
@@ -279,7 +279,7 @@
                 android:id="@+id/btn_close_series"
                 android:layout_width="wrap_content"
                 android:layout_height="36dp"
-                android:text="✕ Fermer"
+                android:text="@string/vod_btn_close_x"
                 android:textColor="#94A3B8"
                 android:textSize="11.5sp"
                 android:background="@drawable/bg_button_selector"

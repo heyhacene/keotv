@@ -82,39 +82,39 @@ final class SettingsDialogs {
             Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(urlStr));
             host.startActivity(intent);
         } catch (Exception e) {
-            Toast.makeText(host, "Impossible d'ouvrir le lien : " + e.getMessage(), Toast.LENGTH_SHORT).show();
+            Toast.makeText(host, host.getString(R.string.link_open_error, e.getMessage()), Toast.LENGTH_SHORT).show();
         }
     }
 
     private String getFontScaleLabel(float scale) {
-        if (scale <= 0.90f) return "Petit (85%)";
-        if (scale >= 1.25f) return "Très grand (130%)";
-        if (scale >= 1.10f) return "Grand (115%)";
-        return "Normal (100%)";
+        if (scale <= 0.90f) return host.getString(R.string.font_small_title);
+        if (scale >= 1.25f) return host.getString(R.string.font_xlarge_title);
+        if (scale >= 1.10f) return host.getString(R.string.font_large_title);
+        return host.getString(R.string.font_normal_title);
     }
 
     private void showDeleteCloudAccountDialog(final int returnToSettingsIndex) {
         if (host.isFinishing() || host.isDestroyed()) return;
         new AlertDialog.Builder(host)
-                .setTitle("🗑️ Supprimer mon compte Cloud")
-                .setMessage("Cette action supprime définitivement votre compte Cloud et toutes vos données synchronisées (playlists, favoris, réglages).\n\nVos réglages déjà présents sur cet appareil restent conservés localement.")
-                .setPositiveButton("Supprimer définitivement", (d, w) -> {
-                    Toast.makeText(host, "Suppression du compte Cloud...", Toast.LENGTH_SHORT).show();
+                .setTitle(host.getString(R.string.cloud_del_confirm_title))
+                .setMessage(host.getString(R.string.cloud_del_confirm_msg))
+                .setPositiveButton(host.getString(R.string.cloud_del_btn), (d, w) -> {
+                    Toast.makeText(host, host.getString(R.string.cloud_del_progress), Toast.LENGTH_SHORT).show();
                     CloudSyncManager.runAsync(() -> {
                         CloudSyncManager.DeleteResult res = CloudSyncManager.deleteOwnAccount(host);
                         host.runOnUiThread(() -> {
                             if (res.ok) {
                                 if (host.tvHeaderSyncInfo != null) host.tvHeaderSyncInfo.setText("");
-                                Toast.makeText(host, "Compte Cloud supprimé définitivement.", Toast.LENGTH_LONG).show();
+                                Toast.makeText(host, host.getString(R.string.cloud_del_done), Toast.LENGTH_LONG).show();
                                 host.showSettingsDialog(Math.max(0, returnToSettingsIndex - 3));
                             } else {
-                                Toast.makeText(host, "❌ Suppression impossible : " + res.error, Toast.LENGTH_LONG).show();
+                                Toast.makeText(host, host.getString(R.string.cloud_del_error, res.error), Toast.LENGTH_LONG).show();
                                 host.showSettingsDialog(returnToSettingsIndex);
                             }
                         });
                     });
                 })
-                .setNegativeButton("Annuler", (d, w) -> host.showSettingsDialog(returnToSettingsIndex))
+                .setNegativeButton(host.getString(R.string.btn_cancel), (d, w) -> host.showSettingsDialog(returnToSettingsIndex))
                 .show();
     }
     void showSettingsDialog() {
@@ -149,14 +149,14 @@ final class SettingsDialogs {
             header.setGravity(Gravity.CENTER_VERTICAL);
 
             TextView tvTitle = new TextView(host);
-            tvTitle.setText("⚙️ PARAMÈTRES KEOTV");
+            tvTitle.setText(host.getString(R.string.settings_title));
             tvTitle.setTextSize(17f);
             tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
             tvTitle.setTextColor(Color.WHITE);
             header.addView(tvTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
 
             TextView tvBuild = new TextView(host);
-            tvBuild.setText("v1.4 • Build " + UpdateManager.getAppVersionCode(host));
+            tvBuild.setText(host.getString(R.string.settings_build_fmt, UpdateManager.getAppVersionCode(host)));
             tvBuild.setTextSize(11f);
             tvBuild.setTypeface(Typeface.DEFAULT_BOLD);
             tvBuild.setTextColor(0xFF38BDF8);
@@ -172,7 +172,7 @@ final class SettingsDialogs {
             root.addView(header);
 
             TextView tvSub = new TextView(host);
-            tvSub.setText("Configuration du lecteur, taille des caractères, synchronisation cloud et réglages système :");
+            tvSub.setText(host.getString(R.string.settings_subtitle));
             tvSub.setTextSize(12f);
             tvSub.setTextColor(0xFF94A3B8);
             tvSub.setPadding(0, host.dpToPx(4), 0, host.dpToPx(12));
@@ -193,8 +193,9 @@ final class SettingsDialogs {
             final int idxPlaylists = listContainer.getChildCount();
             List<KeoDatabase.PlaylistItem> allPls = host.db.getAllPlaylists();
             int enCnt = host.db.getEnabledPlaylists().size();
-            listContainer.addView(createSettingsCard("📡", "Mes Offres IPTV (" + enCnt + "/" + allPls.size() + " actives)",
-                    "Ajouter, modifier, activer/désactiver ou supprimer vos abonnements Xtream & M3U", v -> {
+            listContainer.addView(createSettingsCard("📡",
+                    host.getString(R.string.settings_playlists_title, enCnt, allPls.size()),
+                    host.getString(R.string.settings_playlists_sub), v -> {
                         openingSubDialog[0] = true;
                         dialog.dismiss();
                         host.showPlaylistsManagerDialog(idxPlaylists);
@@ -202,8 +203,9 @@ final class SettingsDialogs {
 
             // 1. Organiser les bouquets & chaînes (Custom order & visibility)
             final int idxOrganize = listContainer.getChildCount();
-            listContainer.addView(createSettingsCard("📁", "Organiser les bouquets & chaînes",
-                    "Réorganiser l'ordre d'affichage (▲/▼), masquer ou afficher des bouquets et chaînes", v -> {
+            listContainer.addView(createSettingsCard("📁",
+                    host.getString(R.string.settings_organize_title),
+                    host.getString(R.string.settings_organize_sub), v -> {
                         openingSubDialog[0] = true;
                         dialog.dismiss();
                         showCategoryManagerDialog(idxOrganize);
@@ -212,8 +214,9 @@ final class SettingsDialogs {
             // 1. Taille des caractères (Font Scale)
             final int idxFontSize = listContainer.getChildCount();
             final float currentFontScale = prefs.getFloat("pref_font_scale", 1.0f);
-            listContainer.addView(createSettingsCard("🔤", "Taille des caractères : " + getFontScaleLabel(currentFontScale),
-                    "Ajuster la taille du texte sur toute l'interface (Petit 85%, Normal 100%, Grand 115%, Très grand 130%)", v -> {
+            listContainer.addView(createSettingsCard("🔤",
+                    host.getString(R.string.settings_font_title, getFontScaleLabel(currentFontScale)),
+                    host.getString(R.string.settings_font_sub), v -> {
                         openingSubDialog[0] = true;
                         dialog.dismiss();
                         showFontSizeDialog(idxFontSize);
@@ -233,35 +236,40 @@ final class SettingsDialogs {
             // 2. Favoris en tête des bouquets
             final int idxFavs = listContainer.getChildCount();
             final boolean showFavs = prefs.getBoolean("pref_show_favorites_category", true);
-            listContainer.addView(createSettingsCard("⭐", "Favoris en tête des bouquets : " + (showFavs ? "ACTIVÉ" : "DÉSACTIVÉ"),
-                    showFavs ? "Le bouquet ⭐ Favoris s'affiche au sommet • Cliquer pour masquer" : "Le bouquet ⭐ Favoris est masqué • Cliquer pour activer", v -> {
+            String favStateStr = host.getString(showFavs ? R.string.state_enabled : R.string.state_disabled);
+            listContainer.addView(createSettingsCard("⭐",
+                    host.getString(R.string.settings_fav_top_title, favStateStr),
+                    host.getString(showFavs ? R.string.settings_fav_top_on_sub : R.string.settings_fav_top_off_sub), v -> {
                         openingSubDialog[0] = true;
                         dialog.dismiss();
                         prefs.edit().putBoolean("pref_show_favorites_category", !showFavs).apply();
                         host.pushAccountsToCloud(false);
                         host.loadLocalData();
-                        Toast.makeText(host, !showFavs ? "Favoris en tête activés" : "Favoris en tête masqués", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(host, host.getString(!showFavs ? R.string.settings_fav_top_on_toast : R.string.settings_fav_top_off_toast), Toast.LENGTH_SHORT).show();
                         host.showSettingsDialog(idxFavs);
                     }));
 
             // 3. Recommandations 'Pour vous' (VOD & Séries)
             final int idxForYou = listContainer.getChildCount();
             final boolean showForYou = prefs.getBoolean("pref_show_for_you", true);
-            listContainer.addView(createSettingsCard("✨", "Recommandations 'Pour vous' : " + (showForYou ? "ACTIVÉ" : "DÉSACTIVÉ"),
-                    showForYou ? "Le bouquet ✨ Pour vous s'affiche en tête des films et séries • Cliquer pour masquer" : "Le bouquet ✨ Pour vous est masqué • Cliquer pour activer", v -> {
+            String fyStateStr = host.getString(showForYou ? R.string.state_enabled : R.string.state_disabled);
+            listContainer.addView(createSettingsCard("✨",
+                    host.getString(R.string.settings_foryou_title, fyStateStr),
+                    host.getString(showForYou ? R.string.settings_foryou_on_sub : R.string.settings_foryou_off_sub), v -> {
                         openingSubDialog[0] = true;
                         dialog.dismiss();
                         prefs.edit().putBoolean("pref_show_for_you", !showForYou).apply();
                         host.pushAccountsToCloud(false);
                         host.loadLocalData();
-                        Toast.makeText(host, !showForYou ? "Recommandations activées" : "Recommandations masquées", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(host, host.getString(!showForYou ? R.string.settings_foryou_on_toast : R.string.settings_foryou_off_toast), Toast.LENGTH_SHORT).show();
                         host.showSettingsDialog(idxForYou);
                     }));
 
             // 4. Dons & Feedback
             final int idxDonations = listContainer.getChildCount();
-            listContainer.addView(createSettingsCard("💖", "Soutenir le projet & Avis / Feedback",
-                    "Faire un don (GitHub Sponsors / PayPal) ou signaler un bug", v -> {
+            listContainer.addView(createSettingsCard("💖",
+                    host.getString(R.string.settings_support_title),
+                    host.getString(R.string.settings_support_sub), v -> {
                         openingSubDialog[0] = true;
                         dialog.dismiss();
                         showDonationsAndFeedbackDialog(idxDonations);
@@ -269,8 +277,9 @@ final class SettingsDialogs {
 
             // 5. Contrôle Parental
             final int idxParental = listContainer.getChildCount();
-            listContainer.addView(createSettingsCard("🛡️", "Contrôle Parental & Code PIN",
-                    "Verrouiller ou déverrouiller l'accès aux bouquets adultes (PIN)", v -> {
+            listContainer.addView(createSettingsCard("🛡️",
+                    host.getString(R.string.settings_parental_title),
+                    host.getString(R.string.settings_parental_sub), v -> {
                         openingSubDialog[0] = true;
                         dialog.dismiss();
                         showParentalControlDialog(idxParental);
@@ -279,42 +288,47 @@ final class SettingsDialogs {
             // 6. Compte Cloud & Synchronisation
             if (isCloudConnected) {
                 final int idxCloudAcc = listContainer.getChildCount();
-                listContainer.addView(createSettingsCard("☁️", "Compte Cloud : " + cloudUser,
-                        "Connecté • Synchronisation automatique TV & Mobile", v -> {
+                listContainer.addView(createSettingsCard("☁️",
+                        host.getString(R.string.settings_cloud_account_title, cloudUser),
+                        host.getString(R.string.settings_cloud_account_sub), v -> {
                             openingSubDialog[0] = true;
                             dialog.dismiss();
                             host.showCloudSyncDialog(idxCloudAcc);
                         }));
                 final int idxCloudSyncNow = listContainer.getChildCount();
-                listContainer.addView(createSettingsCard("🔄", "Synchroniser maintenant",
-                        "Fusionner immédiatement favoris, positions VOD et réglages avec le Cloud", v -> {
+                listContainer.addView(createSettingsCard("🔄",
+                        host.getString(R.string.settings_cloud_sync_now_title),
+                        host.getString(R.string.settings_cloud_sync_now_sub), v -> {
                             openingSubDialog[0] = true;
                             dialog.dismiss();
-                            Toast.makeText(host, "Synchronisation Cloud en cours...", Toast.LENGTH_SHORT).show();
+                            Toast.makeText(host, host.getString(R.string.settings_cloud_sync_now_toast), Toast.LENGTH_SHORT).show();
                             host.syncCloudSilently(true);
                             host.showSettingsDialog(idxCloudSyncNow);
                         }));
                 final int idxCloudLogout = listContainer.getChildCount();
-                listContainer.addView(createSettingsCard("🚪", "Déconnexion du compte Cloud",
-                        "Déconnecter votre profil Cloud de cet appareil", v -> {
+                listContainer.addView(createSettingsCard("🚪",
+                        host.getString(R.string.settings_cloud_logout_title),
+                        host.getString(R.string.settings_cloud_logout_sub), v -> {
                             openingSubDialog[0] = true;
                             dialog.dismiss();
                             CloudSyncManager.clearLocalSession(host);
                             if (host.tvHeaderSyncInfo != null) host.tvHeaderSyncInfo.setText("");
-                            Toast.makeText(host, "Compte Cloud déconnecté", Toast.LENGTH_SHORT).show();
+                            Toast.makeText(host, host.getString(R.string.settings_cloud_logout_toast), Toast.LENGTH_SHORT).show();
                             host.showSettingsDialog(Math.max(0, idxCloudLogout - 2));
                         }));
                 final int idxCloudDelete = listContainer.getChildCount();
-                listContainer.addView(createSettingsCard("🗑️", "Supprimer mon compte Cloud",
-                        "Effacer définitivement votre compte et vos données du serveur (RGPD)", v -> {
+                listContainer.addView(createSettingsCard("🗑️",
+                        host.getString(R.string.settings_cloud_delete_title),
+                        host.getString(R.string.settings_cloud_delete_sub), v -> {
                             openingSubDialog[0] = true;
                             dialog.dismiss();
                             showDeleteCloudAccountDialog(idxCloudDelete);
                         }));
             } else {
                 final int idxCloudConnect = listContainer.getChildCount();
-                listContainer.addView(createSettingsCard("☁️", "Connecter un Compte Cloud",
-                        "Synchronisez vos favoris, timecodes VOD et abonnements entre TV et Mobile", v -> {
+                listContainer.addView(createSettingsCard("☁️",
+                        host.getString(R.string.settings_cloud_connect_title),
+                        host.getString(R.string.settings_cloud_connect_sub), v -> {
                             openingSubDialog[0] = true;
                             dialog.dismiss();
                             host.showCloudSyncDialog(idxCloudConnect);
@@ -322,15 +336,17 @@ final class SettingsDialogs {
             }
 
             // Politique de confidentialité
-            listContainer.addView(createSettingsCard("📄", "Politique de confidentialité",
-                    "Consulter la politique de confidentialité et de gestion des données", v -> {
+            listContainer.addView(createSettingsCard("📄",
+                    host.getString(R.string.settings_privacy_title),
+                    host.getString(R.string.settings_privacy_sub), v -> {
                         openWebUrl(CloudSyncManager.PRIVACY_POLICY_URL);
                     }));
 
             // 7. Lecteur Vidéo & Performances
             final int idxPlayerSettings = listContainer.getChildCount();
-            listContainer.addView(createSettingsCard("📺", "Lecteur Vidéo & Performances",
-                    "Accélération matérielle GPU, moteur Media3 ExoPlayer, taille du tampon", v -> {
+            listContainer.addView(createSettingsCard("📺",
+                    host.getString(R.string.settings_player_title),
+                    host.getString(R.string.settings_player_sub), v -> {
                         openingSubDialog[0] = true;
                         dialog.dismiss();
                         showPlayerSettingsDialog(idxPlayerSettings);
@@ -340,20 +356,24 @@ final class SettingsDialogs {
             final int idxHidden = listContainer.getChildCount();
             int hiddenCount = 0;
             try { hiddenCount = host.db.getHiddenChannelCount(); } catch (Throwable ignored) { Log.w(MainActivity.TAG, "Non-fatal error caught", ignored); }
-            listContainer.addView(createSettingsCard("🙈", "Chaînes masquées",
+            listContainer.addView(createSettingsCard("🙈",
+                    hiddenCount > 0
+                            ? host.getString(R.string.settings_hidden_title_count, hiddenCount)
+                            : host.getString(R.string.settings_hidden_title),
                     hiddenCount == 0
-                            ? "Aucune chaîne masquée — appui long sur OK (ou touche Menu) sur une chaîne pour la masquer"
-                            : hiddenCount + " chaîne(s) masquée(s) — sélectionnez pour les réafficher", v -> {
+                            ? host.getString(R.string.settings_hidden_sub_zero)
+                            : host.getString(R.string.settings_hidden_sub_count, hiddenCount), v -> {
                         openingSubDialog[0] = true;
                         dialog.dismiss();
                         showHiddenChannelsDialog(idxHidden);
                     }));
 
             // 8. Purge Cache
-            listContainer.addView(createSettingsCard("🧹", "Vider le Cache & Resynchroniser",
-                    "Purger le cache local des chaînes et retélécharger les offres actives", v -> {
+            listContainer.addView(createSettingsCard("🧹",
+                    host.getString(R.string.settings_clear_cache_title),
+                    host.getString(R.string.settings_clear_cache_sub), v -> {
                         dialog.dismiss();
-                        Toast.makeText(host, "Purge du cache...", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(host, host.getString(R.string.settings_clear_cache_toast), Toast.LENGTH_SHORT).show();
                         host.db.purgeCache(true);
                         host.refreshPlaylistCacheAndPills();
                         host.loadLocalData();
@@ -361,24 +381,27 @@ final class SettingsDialogs {
                     }));
 
             // 9. Mise à Jour OTA
-            listContainer.addView(createSettingsCard("🔄", "Rechercher des Mises à Jour (OTA)",
-                    "Vérifier la dernière version de KeoTV et mettre à jour l'APK", v -> {
+            listContainer.addView(createSettingsCard("🔄",
+                    host.getString(R.string.settings_ota_title),
+                    host.getString(R.string.settings_ota_sub), v -> {
                         dialog.dismiss();
                         UpdateManager.checkForUpdates(host, true);
                     }));
 
             // 10. Diagnostic Système
             final int idxDiag = listContainer.getChildCount();
-            listContainer.addView(createSettingsCard("📊", "Diagnostic & État du Système",
-                    "Statistiques du catalogue, mémoire RAM et base SQLite", v -> {
+            listContainer.addView(createSettingsCard("📊",
+                    host.getString(R.string.settings_diag_title),
+                    host.getString(R.string.settings_diag_sub), v -> {
                         openingSubDialog[0] = true;
                         dialog.dismiss();
                         showDiagnosticDialog(idxDiag);
                     }));
 
             // 11. Réinitialisation Usine
-            listContainer.addView(createSettingsCard("⚠️", "Réinitialisation Usine Complète",
-                    "Effacer toutes les playlists locales, comptes et réinitialiser l'app", v -> {
+            listContainer.addView(createSettingsCard("⚠️",
+                    host.getString(R.string.settings_reset_title),
+                    host.getString(R.string.settings_reset_sub), v -> {
                         dialog.dismiss();
                         performFactoryReset();
                     }));
@@ -390,7 +413,7 @@ final class SettingsDialogs {
 
             // Bottom Close button
             TextView btnClose = new TextView(host);
-            btnClose.setText("Fermer");
+            btnClose.setText(host.getString(R.string.btn_close));
             btnClose.setTextSize(13f);
             btnClose.setTypeface(Typeface.DEFAULT_BOLD);
             btnClose.setTextColor(0xFF94A3B8);
@@ -454,16 +477,16 @@ final class SettingsDialogs {
         final float currentScale = prefs.getFloat("pref_font_scale", 1.0f);
         final float[] scales = new float[]{0.85f, 1.0f, 1.15f, 1.30f};
         final String[] titles = new String[]{
-                "Petit (85%)",
-                "Normal (100% — Par défaut)",
-                "Grand (115%)",
-                "Très grand (130%)"
+                host.getString(R.string.font_small_title),
+                host.getString(R.string.font_normal_title),
+                host.getString(R.string.font_large_title),
+                host.getString(R.string.font_xlarge_title)
         };
         final String[] subtitles = new String[]{
-                "Texte plus compact pour afficher plus d'informations à l'écran",
-                "Taille équilibrée recommandée pour la plupart des téléviseurs",
-                "Texte agrandi pour une lecture plus confortable à distance",
-                "Lisibilité maximale sur grand écran (bouquets, chaînes, EPG et fiches)"
+                host.getString(R.string.font_small_sub),
+                host.getString(R.string.font_normal_sub),
+                host.getString(R.string.font_large_sub),
+                host.getString(R.string.font_xlarge_sub)
         };
 
         final boolean[] applyingScale = new boolean[]{false};
@@ -481,14 +504,14 @@ final class SettingsDialogs {
         root.setBackground(rootBg);
 
         TextView tvTitle = new TextView(host);
-        tvTitle.setText("🔤 TAILLE DES CARACTÈRES");
+        tvTitle.setText(host.getString(R.string.font_dialog_title));
         tvTitle.setTextSize(16.5f);
         tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
         tvTitle.setTextColor(Color.WHITE);
         root.addView(tvTitle);
 
         TextView tvSub = new TextView(host);
-        tvSub.setText("Choisissez la taille d'affichage des textes dans toute l'application :");
+        tvSub.setText(host.getString(R.string.font_dialog_sub));
         tvSub.setTextSize(12f);
         tvSub.setTextColor(0xFF94A3B8);
         tvSub.setPadding(0, host.dpToPx(4), 0, host.dpToPx(12));
@@ -523,7 +546,7 @@ final class SettingsDialogs {
                 applyingScale[0] = true;
                 prefs.edit().putFloat("pref_font_scale", targetScale).apply();
                 host.pushAccountsToCloud(false);
-                Toast.makeText(host, "Taille des caractères : " + getFontScaleLabel(targetScale), Toast.LENGTH_SHORT).show();
+                Toast.makeText(host, host.getString(R.string.font_applied_toast, getFontScaleLabel(targetScale)), Toast.LENGTH_SHORT).show();
                 if (host.preSettingsSnapshot != null) {
                     host.restoredCategoryId = host.preSettingsSnapshot.categoryId;
                     host.restoredChannelId = host.preSettingsSnapshot.channelId;
@@ -539,7 +562,7 @@ final class SettingsDialogs {
         root.addView(listContainer);
 
         TextView btnClose = new TextView(host);
-        btnClose.setText("Retour aux paramètres");
+        btnClose.setText(host.getString(R.string.btn_back_settings));
         btnClose.setTextSize(13f);
         btnClose.setTypeface(Typeface.DEFAULT_BOLD);
         btnClose.setTextColor(0xFF94A3B8);
@@ -836,7 +859,7 @@ final class SettingsDialogs {
         header.setGravity(Gravity.CENTER_VERTICAL);
 
         TextView tvTitle = new TextView(host);
-        tvTitle.setText("📁 ORGANISER LES BOUQUETS & CHAÎNES");
+        tvTitle.setText(host.getString(R.string.org_title));
         tvTitle.setTextSize(16f);
         tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
         tvTitle.setTextColor(Color.WHITE);
@@ -844,7 +867,7 @@ final class SettingsDialogs {
 
         // Reset button
         TextView btnReset = new TextView(host);
-        btnReset.setText("🔄 Réinitialiser l'ordre");
+        btnReset.setText(host.getString(R.string.org_reset_order_btn));
         btnReset.setTextSize(12f);
         btnReset.setTypeface(Typeface.DEFAULT_BOLD);
         btnReset.setTextColor(0xFF38BDF8);
@@ -864,9 +887,9 @@ final class SettingsDialogs {
         tabsRow.setOrientation(LinearLayout.HORIZONTAL);
         tabsRow.setPadding(0, host.dpToPx(12), 0, host.dpToPx(12));
 
-        final TextView tabLive = createManagerTab("📺 Direct TV", "live".equals(activeManagerType));
-        final TextView tabVod = createManagerTab("🎬 Films VOD", "vod".equals(activeManagerType));
-        final TextView tabSeries = createManagerTab("🍿 Séries TV", "series".equals(activeManagerType));
+        final TextView tabLive = createManagerTab(host.getString(R.string.search_filter_live), "live".equals(activeManagerType));
+        final TextView tabVod = createManagerTab(host.getString(R.string.search_filter_vod), "vod".equals(activeManagerType));
+        final TextView tabSeries = createManagerTab(host.getString(R.string.search_filter_series), "series".equals(activeManagerType));
 
         tabsRow.addView(tabLive);
         tabsRow.addView(tabVod);
@@ -885,7 +908,7 @@ final class SettingsDialogs {
 
         // Bottom Close button
         TextView btnClose = new TextView(host);
-        btnClose.setText("Fermer & Appliquer");
+        btnClose.setText(host.getString(R.string.org_close_apply_btn));
         btnClose.setTextSize(13f);
         btnClose.setTypeface(Typeface.DEFAULT_BOLD);
         btnClose.setTextColor(0xFF94A3B8);
@@ -942,7 +965,7 @@ final class SettingsDialogs {
                         listContainer.removeAllViews();
                         if (categories.isEmpty()) {
                             TextView emptyTv = new TextView(host);
-                            emptyTv.setText("Aucun bouquet trouvé dans cette section");
+                            emptyTv.setText(host.getString(R.string.org_no_groups));
                             emptyTv.setTextColor(0xFF94A3B8);
                             emptyTv.setPadding(host.dpToPx(16), host.dpToPx(20), host.dpToPx(16), host.dpToPx(20));
                             listContainer.addView(emptyTv);
@@ -1011,7 +1034,7 @@ final class SettingsDialogs {
                             row.addView(btnEye);
 
                             // Action: Channels 📋
-                            TextView btnChannels = createManagerMiniBtn("📋 Chaînes", v -> {
+                            TextView btnChannels = createManagerMiniBtn(host.getString(R.string.org_btn_channels), v -> {
                                 showChannelManagerDialog(cat);
                             });
                             row.addView(btnChannels);
@@ -1029,14 +1052,14 @@ final class SettingsDialogs {
 
         btnReset.setOnClickListener(v -> {
             new AlertDialog.Builder(host)
-                    .setTitle("Réinitialiser l'ordre")
-                    .setMessage("Voulez-vous rétablir l'ordre d'origine pour ces bouquets ?")
-                    .setPositiveButton("Réinitialiser", (d, w) -> {
+                    .setTitle(host.getString(R.string.org_reset_title))
+                    .setMessage(host.getString(R.string.org_reset_msg))
+                    .setPositiveButton(host.getString(R.string.org_reset_confirm), (d, w) -> {
                         host.db.resetCategoryOrder(activeManagerType);
-                        Toast.makeText(host, "Ordre réinitialisé", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(host, host.getString(R.string.org_reset_done), Toast.LENGTH_SHORT).show();
                         refreshList.run();
                     })
-                    .setNegativeButton("Annuler", null)
+                    .setNegativeButton(host.getString(R.string.btn_cancel), null)
                     .show();
         });
 
@@ -1146,7 +1169,7 @@ final class SettingsDialogs {
         root.setBackground(rootBg);
 
         TextView tvTitle = new TextView(host);
-        tvTitle.setText("📋 CHAÎNES : " + cat.name.toUpperCase());
+        tvTitle.setText(host.getString(R.string.org_channels_title, cat.name.toUpperCase()));
         tvTitle.setTextSize(15f);
         tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
         tvTitle.setTextColor(Color.WHITE);
@@ -1163,7 +1186,7 @@ final class SettingsDialogs {
         root.addView(sv, svLp);
 
         TextView btnClose = new TextView(host);
-        btnClose.setText("Retour aux bouquets");
+        btnClose.setText(host.getString(R.string.org_back_groups));
         btnClose.setTextSize(13f);
         btnClose.setTypeface(Typeface.DEFAULT_BOLD);
         btnClose.setTextColor(0xFF94A3B8);
@@ -1207,7 +1230,7 @@ final class SettingsDialogs {
                         listContainer.removeAllViews();
                         if (channels.isEmpty()) {
                             TextView emptyTv = new TextView(host);
-                            emptyTv.setText("Aucune chaîne trouvée dans ce bouquet");
+                            emptyTv.setText(host.getString(R.string.org_no_channels));
                             emptyTv.setTextColor(0xFF94A3B8);
                             emptyTv.setPadding(host.dpToPx(16), host.dpToPx(20), host.dpToPx(16), host.dpToPx(20));
                             listContainer.addView(emptyTv);
@@ -1239,7 +1262,7 @@ final class SettingsDialogs {
                             row.setLayoutParams(rowLp);
 
                             TextView tvChName = new TextView(host);
-                            tvChName.setText((index + 1) + ". " + ch.name + (isHidden ? " (Masquée)" : ""));
+                            tvChName.setText((index + 1) + ". " + ch.name + (isHidden ? host.getString(R.string.org_hidden_tag) : ""));
                             tvChName.setTextSize(13f);
                             tvChName.setTypeface(Typeface.DEFAULT_BOLD);
                             tvChName.setTextColor(isHidden ? 0xFF64748B : Color.WHITE);
@@ -1325,14 +1348,14 @@ final class SettingsDialogs {
 
         // Header
         TextView tvTitle = new TextView(host);
-        tvTitle.setText("💖 SOUTENIR LE PROJET KEOTV");
+        tvTitle.setText(host.getString(R.string.sup_title_full));
         tvTitle.setTextSize(17f);
         tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
         tvTitle.setTextColor(Color.WHITE);
         root.addView(tvTitle);
 
         TextView tvSub = new TextView(host);
-        tvSub.setText("KeoTV est entièrement gratuit, open-source et sans publicité.\nUn don symbolique aide grandement à financer l'infrastructure et encourager le développement !");
+        tvSub.setText(host.getString(R.string.sup_sub_full));
         tvSub.setTextSize(12f);
         tvSub.setTextColor(0xFF94A3B8);
         tvSub.setPadding(0, host.dpToPx(6), 0, host.dpToPx(16));
@@ -1353,14 +1376,14 @@ final class SettingsDialogs {
         cardDons.setBackground(cardDonsBg);
 
         TextView tvDonsHead = new TextView(host);
-        tvDonsHead.setText("💝 Faire un Don / Soutenir");
+        tvDonsHead.setText(host.getString(R.string.sup_dons_head));
         tvDonsHead.setTextSize(14f);
         tvDonsHead.setTypeface(Typeface.DEFAULT_BOLD);
         tvDonsHead.setTextColor(0xFFFB7185);
         cardDons.addView(tvDonsHead);
 
         TextView tvDonsDesc = new TextView(host);
-        tvDonsDesc.setText("Votre contribution permet de payer l'hébergement du cloud et encourage les nouvelles fonctionnalités.");
+        tvDonsDesc.setText(host.getString(R.string.sup_dons_desc));
         tvDonsDesc.setTextSize(11.5f);
         tvDonsDesc.setTextColor(0xFFCBD5E1);
         tvDonsDesc.setPadding(0, host.dpToPx(4), 0, host.dpToPx(12));
@@ -1396,14 +1419,14 @@ final class SettingsDialogs {
         cardFeedback.setBackground(cardFbBg);
 
         TextView tvFbHead = new TextView(host);
-        tvFbHead.setText("💬 Retours & Signalement de Bugs");
+        tvFbHead.setText(host.getString(R.string.sup_fb_head));
         tvFbHead.setTextSize(14f);
         tvFbHead.setTypeface(Typeface.DEFAULT_BOLD);
         tvFbHead.setTextColor(0xFF38BDF8);
         cardFeedback.addView(tvFbHead);
 
         TextView tvFbDesc = new TextView(host);
-        tvFbDesc.setText("Vous avez rencontré un bug ou vous souhaitez suggérer une amélioration ? Faites-le nous savoir :");
+        tvFbDesc.setText(host.getString(R.string.sup_fb_desc));
         tvFbDesc.setTextSize(11.5f);
         tvFbDesc.setTextColor(0xFFCBD5E1);
         tvFbDesc.setPadding(0, host.dpToPx(4), 0, host.dpToPx(12));
@@ -1412,12 +1435,12 @@ final class SettingsDialogs {
         LinearLayout fbButtonsRow = new LinearLayout(host);
         fbButtonsRow.setOrientation(LinearLayout.HORIZONTAL);
 
-        TextView btnGithubIssues = createDialogActionButton("🐞 GitHub Issues", 0xFF334155, v -> openWebUrl("https://github.com/heyhacene/keotv/issues"));
+        TextView btnGithubIssues = createDialogActionButton(host.getString(R.string.sup_github_issues), 0xFF334155, v -> openWebUrl("https://github.com/heyhacene/keotv/issues"));
         LinearLayout.LayoutParams ghLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f);
         ghLp.setMarginEnd(host.dpToPx(8));
         fbButtonsRow.addView(btnGithubIssues, ghLp);
 
-        TextView btnEmail = createDialogActionButton("📧 Par Email", 0xFF047857, v -> {
+        TextView btnEmail = createDialogActionButton(host.getString(R.string.sup_email), 0xFF047857, v -> {
             try {
                 Intent emailIntent = new Intent(Intent.ACTION_SENDTO);
                 emailIntent.setData(Uri.parse("mailto:heyhacene@gmail.com"));
@@ -1443,7 +1466,7 @@ final class SettingsDialogs {
 
         // Bottom Close button
         TextView btnClose = new TextView(host);
-        btnClose.setText("Fermer");
+        btnClose.setText(host.getString(R.string.btn_close));
         btnClose.setTextSize(13f);
         btnClose.setTypeface(Typeface.DEFAULT_BOLD);
         btnClose.setTextColor(0xFF94A3B8);
@@ -1536,11 +1559,11 @@ final class SettingsDialogs {
             long lockSec = 30L * (1L << power); // 30s, 60s, 120s, 240s, max 480s
             ed.putLong("parental_lockout_until", System.currentTimeMillis() + (lockSec * 1000L));
             ed.apply();
-            return "Trop d'essais incorrects. Réessayez dans " + lockSec + " secondes.";
+            return host.getString(R.string.par_blocked_wait, lockSec);
         }
         ed.apply();
         int left = 5 - fails;
-        return "Code PIN incorrect (" + left + " essai" + (left > 1 ? "s" : "") + " restant" + (left > 1 ? "s" : "") + ").";
+        return host.getString(R.string.par_wrong_pin_left, left);
     }
 
     private void resetParentalFailures() {
@@ -1568,47 +1591,47 @@ final class SettingsDialogs {
             setupLayout.setPadding(32, 24, 32, 24);
 
             TextView tvSetupInfo = new TextView(host);
-            tvSetupInfo.setText("Choisissez votre code PIN parental personnel (4 à 8 chiffres, autre que 0000) pour verrouiller les bouquets adultes :");
+            tvSetupInfo.setText(host.getString(R.string.par_setup_info));
             tvSetupInfo.setTextColor(0xFFCBD5E1);
             tvSetupInfo.setTextSize(12);
             tvSetupInfo.setPadding(0, 0, 0, 16);
             setupLayout.addView(tvSetupInfo);
 
             final EditText etPin1 = new EditText(host);
-            etPin1.setHint("Nouveau code PIN (4 à 8 chiffres)");
+            etPin1.setHint(host.getString(R.string.par_new_pin));
             etPin1.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
             setupLayout.addView(etPin1);
 
             final EditText etPin2 = new EditText(host);
-            etPin2.setHint("Confirmer le code PIN");
+            etPin2.setHint(host.getString(R.string.par_confirm_pin));
             etPin2.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
             setupLayout.addView(etPin2);
 
             AlertDialog setupDialog = new AlertDialog.Builder(host)
-                    .setTitle("🛡️ Configurer le Code PIN Parental")
+                    .setTitle(host.getString(R.string.par_setup_title))
                     .setView(setupLayout)
-                    .setPositiveButton("Enregistrer & Verrouiller", (d, w) -> {
+                    .setPositiveButton(host.getString(R.string.par_setup_save_btn), (d, w) -> {
                         String p1 = etPin1.getText().toString().trim();
                         String p2 = etPin2.getText().toString().trim();
                         if (p1.length() < 4 || p1.length() > 8 || !p1.matches("\\d+")) {
-                            Toast.makeText(host, "Le code PIN doit contenir entre 4 et 8 chiffres.", Toast.LENGTH_LONG).show();
+                            Toast.makeText(host, host.getString(R.string.par_pin_len_err), Toast.LENGTH_LONG).show();
                             return;
                         }
                         if ("0000".equals(p1)) {
-                            Toast.makeText(host, "Par sécurité, 0000 n'est pas autorisé.", Toast.LENGTH_LONG).show();
+                            Toast.makeText(host, host.getString(R.string.par_pin_0000_err), Toast.LENGTH_LONG).show();
                             return;
                         }
                         if (!p1.equals(p2)) {
-                            Toast.makeText(host, "Les deux codes PIN ne correspondent pas.", Toast.LENGTH_LONG).show();
+                            Toast.makeText(host, host.getString(R.string.par_pin_match_err), Toast.LENGTH_LONG).show();
                             return;
                         }
                         host.db.setSetting("parental_pin", SecureVault.hashPin(p1));
                         host.db.setSetting("parental_locked", "true");
                         resetParentalFailures();
-                        Toast.makeText(host, "Code PIN enregistré et bouquets adultes verrouillés.", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(host, host.getString(R.string.par_setup_saved_toast), Toast.LENGTH_SHORT).show();
                         host.loadLocalData();
                     })
-                    .setNegativeButton("Annuler", null)
+                    .setNegativeButton(host.getString(R.string.btn_cancel), null)
                     .create();
             setupDialog.setOnDismissListener(d -> {
                 if (returnToSettingsIndex >= 0) {
@@ -1626,24 +1649,25 @@ final class SettingsDialogs {
         layout.setPadding(32, 24, 32, 24);
 
         TextView tvInfo = new TextView(host);
-        tvInfo.setText("Statut actuel : " + (isLocked ? "🔒 BOUQUETS ADULTES VERROUILLÉS" : "🔓 DÉVERROUILLÉ") + "\n\nEntrez votre code PIN parental :");
+        String parStatusStr = host.getString(isLocked ? R.string.par_status_locked : R.string.par_status_unlocked);
+        tvInfo.setText(host.getString(R.string.par_status_fmt, parStatusStr));
         tvInfo.setTextColor(0xFFCBD5E1);
         tvInfo.setTextSize(12);
         tvInfo.setPadding(0, 0, 0, 16);
         layout.addView(tvInfo);
 
         final EditText etPin = new EditText(host);
-        etPin.setHint("Code PIN");
+        etPin.setHint(host.getString(R.string.par_pin_hint));
         etPin.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
         layout.addView(etPin);
 
         AlertDialog dialog = new AlertDialog.Builder(host)
-                .setTitle("🛡️ Contrôle Parental")
+                .setTitle(host.getString(R.string.par_title))
                 .setView(layout)
-                .setPositiveButton(isLocked ? "Déverrouiller" : "Verrouiller", (d, w) -> {
+                .setPositiveButton(host.getString(isLocked ? R.string.par_unlock_short : R.string.par_lock_short), (d, w) -> {
                     long remainSec = getParentalLockoutRemainingSec();
                     if (remainSec > 0) {
-                        Toast.makeText(host, "Accès bloqué temporairement. Réessayez dans " + remainSec + " s.", Toast.LENGTH_LONG).show();
+                        Toast.makeText(host, host.getString(R.string.par_blocked_wait, remainSec), Toast.LENGTH_LONG).show();
                         return;
                     }
                     String entered = etPin.getText().toString().trim();
@@ -1654,17 +1678,17 @@ final class SettingsDialogs {
                         }
                         boolean newLocked = !isLocked;
                         host.db.setSetting("parental_locked", String.valueOf(newLocked));
-                        Toast.makeText(host, newLocked ? "Bouquets adultes verrouillés" : "Bouquets adultes déverrouillés", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(host, host.getString(newLocked ? R.string.par_locked_toast : R.string.par_unlocked_toast), Toast.LENGTH_SHORT).show();
                         host.loadLocalData();
                     } else {
                         Toast.makeText(host, recordParentalFailure(), Toast.LENGTH_LONG).show();
                     }
                 })
-                .setNeutralButton("Changer le PIN", (d, w) -> {
+                .setNeutralButton(host.getString(R.string.par_change_short), (d, w) -> {
                     openingPinDialog[0] = true;
                     showChangePinDialog(returnToSettingsIndex);
                 })
-                .setNegativeButton("Annuler", null)
+                .setNegativeButton(host.getString(R.string.btn_cancel), null)
                 .create();
         dialog.setOnDismissListener(d -> {
             if (openingPinDialog[0]) return;
@@ -1694,27 +1718,27 @@ final class SettingsDialogs {
         layout.setPadding(32, 24, 32, 24);
 
         final EditText etOld = new EditText(host);
-        etOld.setHint("Ancien code PIN");
+        etOld.setHint(host.getString(R.string.par_old_pin));
         etOld.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
         layout.addView(etOld);
 
         final EditText etNew = new EditText(host);
-        etNew.setHint("Nouveau code PIN (4 à 8 chiffres)");
+        etNew.setHint(host.getString(R.string.par_new_pin));
         etNew.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
         layout.addView(etNew);
 
         final EditText etConfirm = new EditText(host);
-        etConfirm.setHint("Confirmer le nouveau code PIN");
+        etConfirm.setHint(host.getString(R.string.par_confirm_pin));
         etConfirm.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
         layout.addView(etConfirm);
 
         AlertDialog dialog = new AlertDialog.Builder(host)
-                .setTitle("Modifier le Code PIN Parental")
+                .setTitle(host.getString(R.string.par_change_dialog_title))
                 .setView(layout)
-                .setPositiveButton("Enregistrer", (d, w) -> {
+                .setPositiveButton(host.getString(R.string.par_save_short), (d, w) -> {
                     long remainSec = getParentalLockoutRemainingSec();
                     if (remainSec > 0) {
-                        Toast.makeText(host, "Accès bloqué temporairement. Réessayez dans " + remainSec + " s.", Toast.LENGTH_LONG).show();
+                        Toast.makeText(host, host.getString(R.string.par_blocked_wait, remainSec), Toast.LENGTH_LONG).show();
                         return;
                     }
                     String oldP = etOld.getText().toString().trim();
@@ -1725,22 +1749,22 @@ final class SettingsDialogs {
                         return;
                     }
                     if (newP.length() < 4 || newP.length() > 8 || !newP.matches("\\d+")) {
-                        Toast.makeText(host, "Le nouveau PIN doit contenir 4 à 8 chiffres.", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(host, host.getString(R.string.par_pin_len_err), Toast.LENGTH_SHORT).show();
                         return;
                     }
                     if ("0000".equals(newP)) {
-                        Toast.makeText(host, "Par sécurité, 0000 n'est pas autorisé.", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(host, host.getString(R.string.par_pin_0000_err), Toast.LENGTH_SHORT).show();
                         return;
                     }
                     if (!newP.equals(confP)) {
-                        Toast.makeText(host, "La confirmation ne correspond pas.", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(host, host.getString(R.string.par_pin_match_err), Toast.LENGTH_SHORT).show();
                         return;
                     }
                     resetParentalFailures();
                     host.db.setSetting("parental_pin", SecureVault.hashPin(newP));
-                    Toast.makeText(host, "Code PIN mis à jour avec succès !", Toast.LENGTH_LONG).show();
+                    Toast.makeText(host, host.getString(R.string.par_pin_updated), Toast.LENGTH_LONG).show();
                 })
-                .setNegativeButton("Annuler", null)
+                .setNegativeButton(host.getString(R.string.btn_cancel), null)
                 .create();
         dialog.setOnDismissListener(d -> {
             if (returnToSettingsIndex >= 0) {
@@ -1754,9 +1778,9 @@ final class SettingsDialogs {
     void showChannelOptionsDialog(final KeoDatabase.ChannelItem item) {
         if (item == null || item.id == null || host.isFinishing() || host.isDestroyed()) return;
         new AlertDialog.Builder(host)
-                .setTitle(item.name != null ? item.name : "Chaîne")
-                .setMessage("Masquer cette chaîne ? Elle n'apparaîtra plus dans les listes.\n\nPour la réafficher : Paramètres > Chaînes masquées.")
-                .setPositiveButton("🙈 Masquer", (d, w) -> {
+                .setTitle(item.name != null ? item.name : host.getString(R.string.ch_opt_title_default))
+                .setMessage(host.getString(R.string.ch_opt_msg))
+                .setPositiveButton(host.getString(R.string.ch_opt_hide_btn), (d, w) -> {
                     final String hideId = item.id;
                     final String hideGroup = item.groupId;
                     final String hideName = item.name;
@@ -1770,12 +1794,12 @@ final class SettingsDialogs {
                         host.runOnUiThread(() -> {
                             if (host.isFinishing() || host.isDestroyed()) return;
                             host.pendingPostLoadFocusZone = "channels";
-                            Toast.makeText(host, "Chaîne masquée : " + (hideName != null ? hideName : ""), Toast.LENGTH_SHORT).show();
+                            Toast.makeText(host, host.getString(R.string.ch_hidden_toast, hideName != null ? hideName : ""), Toast.LENGTH_SHORT).show();
                             host.loadLocalData();
                         });
                     });
                 })
-                .setNegativeButton("Annuler", null)
+                .setNegativeButton(host.getString(R.string.btn_cancel), null)
                 .show();
     }
 
@@ -1783,36 +1807,36 @@ final class SettingsDialogs {
     private void showHiddenChannelsDialog(final int returnToSettingsIndex) {
         final List<String[]> hidden = host.db.getHiddenChannels();
         if (hidden.isEmpty()) {
-            Toast.makeText(host, "Aucune chaîne masquée", Toast.LENGTH_SHORT).show();
+            Toast.makeText(host, host.getString(R.string.hidden_none), Toast.LENGTH_SHORT).show();
             host.showSettingsDialog(returnToSettingsIndex);
             return;
         }
         final String[] labels = new String[hidden.size()];
         for (int i = 0; i < hidden.size(); i++) {
             String[] h = hidden.get(i);
-            String name = (h[1] != null && !h[1].isEmpty()) ? h[1] : "(chaîne absente de la playlist)";
+            String name = (h[1] != null && !h[1].isEmpty()) ? h[1] : host.getString(R.string.hidden_missing_playlist);
             labels[i] = "👁 " + name + ((h[2] != null && !h[2].isEmpty()) ? "  —  " + h[2] : "");
         }
         final boolean[] keepOpen = new boolean[]{false};
         AlertDialog hDialog = new AlertDialog.Builder(host)
-                .setTitle("🙈 Chaînes masquées (" + hidden.size() + ") — sélectionnez pour réafficher")
+                .setTitle(host.getString(R.string.hidden_title_select, hidden.size()))
                 .setItems(labels, (d, which) -> {
                     keepOpen[0] = true;
                     host.db.unhideChannel(hidden.get(which)[0]);
                     host.pushAccountsToCloud(false);
                     host.loadLocalData();
-                    Toast.makeText(host, "Chaîne réaffichée", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(host, host.getString(R.string.hidden_unhid_toast), Toast.LENGTH_SHORT).show();
                     showHiddenChannelsDialog(returnToSettingsIndex);
                 })
-                .setNeutralButton("Tout réafficher", (d, w) -> {
+                .setNeutralButton(host.getString(R.string.hidden_unhide_all_btn), (d, w) -> {
                     keepOpen[0] = true;
                     host.db.unhideAllChannels();
                     host.pushAccountsToCloud(false);
                     host.loadLocalData();
-                    Toast.makeText(host, "Toutes les chaînes sont réaffichées", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(host, host.getString(R.string.hidden_unhid_all_toast), Toast.LENGTH_SHORT).show();
                     host.showSettingsDialog(returnToSettingsIndex);
                 })
-                .setNegativeButton("Retour", null)
+                .setNegativeButton(host.getString(R.string.btn_back), null)
                 .create();
         hDialog.setOnDismissListener(d -> {
             if (!keepOpen[0]) host.showSettingsDialog(returnToSettingsIndex);
@@ -1820,13 +1844,14 @@ final class SettingsDialogs {
         hDialog.show();
     }
 
-    private static String osdTimeoutLabel(String ms) {
-        if ("0".equals(ms)) return "Toujours affichées";
+    private String osdTimeoutLabel(String ms) {
+        if ("0".equals(ms)) return host.getString(R.string.ps_osd_always);
         try {
             int sec = Integer.parseInt(ms.trim()) / 1000;
-            return sec + " secondes" + (sec == 5 ? " (Standard)" : "");
+            if (sec == 5) return host.getString(R.string.ps_osd_5);
+            return host.getString(R.string.ps_osd_sec_fmt, sec);
         } catch (Exception e) {
-            return "5 secondes (Standard)";
+            return host.getString(R.string.ps_osd_5);
         }
     }
 
@@ -1844,51 +1869,63 @@ final class SettingsDialogs {
         final String osdMs = prefs.getString("osd_timeout_sec", "5000");
 
         String[] options = {
-                "Accélération Matérielle : " + (hwAccel ? "✅ Activée" : "❌ Désactivée"),
-                "Tampon de diffusion : " + bufferSize + " secondes (Recommandé: 15s)",
-                "Durée d'affichage des infos : " + osdTimeoutLabel(osdMs)
+                host.getString(hwAccel ? R.string.ps_opt_hw_on : R.string.ps_opt_hw_off),
+                host.getString(R.string.ps_opt_buf, bufferSize),
+                host.getString(R.string.ps_opt_osd, osdTimeoutLabel(osdMs))
         };
 
         AlertDialog dialog = new AlertDialog.Builder(host)
-                .setTitle("📺 Préférences Lecteur Vidéo (Media3 ExoPlayer)")
+                .setTitle(host.getString(R.string.ps_dialog_title))
                 .setItems(options, (d, which) -> {
                     if (which == 0) {
                         prefs.edit().putBoolean("hw_accel", !hwAccel).apply();
                         host.pushAccountsToCloud(false);
-                        Toast.makeText(host, "Accélération matérielle : " + (!hwAccel ? "Activée" : "Désactivée"), Toast.LENGTH_SHORT).show();
+                        Toast.makeText(host, host.getString(R.string.ps_hw_toast,
+                                host.getString(!hwAccel ? R.string.ps_hw_word_on : R.string.ps_hw_word_off)), Toast.LENGTH_SHORT).show();
                     } else if (which == 1) {
                         openingBufferDialog[0] = true;
-                        String[] buffers = {"5 secondes (Faible latence)", "15 secondes (Standard)", "30 secondes (Connexion lente)"};
+                        String[] buffers = {
+                                host.getString(R.string.ps_buf_5),
+                                host.getString(R.string.ps_buf_15),
+                                host.getString(R.string.ps_buf_30)
+                        };
                         AlertDialog bDialog = new AlertDialog.Builder(host)
-                                .setTitle("Taille du Tampon Vidéo")
+                                .setTitle(host.getString(R.string.ps_buf_title))
                                 .setItems(buffers, (bd, bw) -> {
                                     String val = bw == 0 ? "5" : (bw == 1 ? "15" : "30");
                                     prefs.edit().putString("buffer_sec", val).apply();
                                     host.pushAccountsToCloud(false);
-                                    Toast.makeText(host, "Tampon défini à " + val + " secondes", Toast.LENGTH_SHORT).show();
+                                    Toast.makeText(host, host.getString(R.string.ps_buf_toast, val), Toast.LENGTH_SHORT).show();
                                 })
-                                .setNegativeButton("Retour", null)
+                                .setNegativeButton(host.getString(R.string.btn_back), null)
                                 .create();
                         bDialog.setOnDismissListener(bd -> showPlayerSettingsDialog(returnToSettingsIndex));
                         bDialog.show();
                     } else if (which == 2) {
                         openingBufferDialog[0] = true;
-                        final String[] osdLabels = {"3 secondes", "5 secondes (Standard)", "10 secondes", "15 secondes", "30 secondes", "Toujours affichées"};
+                        final String[] osdLabels = {
+                                host.getString(R.string.ps_osd_3),
+                                host.getString(R.string.ps_osd_5),
+                                host.getString(R.string.ps_osd_10),
+                                host.getString(R.string.ps_osd_15),
+                                host.getString(R.string.ps_osd_30),
+                                host.getString(R.string.ps_osd_always)
+                        };
                         final String[] osdValues = {"3000", "5000", "10000", "15000", "30000", "0"};
                         AlertDialog oDialog = new AlertDialog.Builder(host)
-                                .setTitle("Durée d'affichage des infos du lecteur")
+                                .setTitle(host.getString(R.string.ps_osd_title))
                                 .setItems(osdLabels, (od, ow) -> {
                                     prefs.edit().putString("osd_timeout_sec", osdValues[ow]).apply();
                                     host.pushAccountsToCloud(false);
-                                    Toast.makeText(host, "Durée d'affichage : " + osdLabels[ow], Toast.LENGTH_SHORT).show();
+                                    Toast.makeText(host, host.getString(R.string.ps_osd_toast, osdLabels[ow]), Toast.LENGTH_SHORT).show();
                                 })
-                                .setNegativeButton("Retour", null)
+                                .setNegativeButton(host.getString(R.string.btn_back), null)
                                 .create();
                         oDialog.setOnDismissListener(od -> showPlayerSettingsDialog(returnToSettingsIndex));
                         oDialog.show();
                     }
                 })
-                .setNegativeButton("Fermer", null)
+                .setNegativeButton(host.getString(R.string.btn_close), null)
                 .create();
         dialog.setOnDismissListener(d -> {
             if (openingBufferDialog[0]) return;
@@ -1922,35 +1959,35 @@ final class SettingsDialogs {
             long maxMb = rt.maxMemory() / (1024 * 1024);
 
             StringBuilder msg = new StringBuilder();
-            msg.append("📊 DIAGNOSTIC & SANTÉ DU SYSTÈME KEOTV\n\n");
-            msg.append("• Version : Build ").append(UpdateManager.getAppVersionCode(host)).append(" (100% Natif Android)\n");
-            msg.append("• Chaînes TV en direct : ").append(liveCount).append("\n");
-            msg.append("• Films (VOD) : ").append(vodCount).append("\n");
-            msg.append("• Séries : ").append(seriesCount).append("\n");
-            msg.append("• Favoris enregistrés : ").append(favCount).append("\n");
-            msg.append("• Offres IPTV configurées : ").append(allPls.size()).append("\n");
+            msg.append(host.getString(R.string.diag_header)).append("\n\n");
+            msg.append(host.getString(R.string.diag_version_fmt, UpdateManager.getAppVersionCode(host))).append("\n");
+            msg.append(host.getString(R.string.diag_live_fmt, liveCount)).append("\n");
+            msg.append(host.getString(R.string.diag_vod_fmt, vodCount)).append("\n");
+            msg.append(host.getString(R.string.diag_series_fmt, seriesCount)).append("\n");
+            msg.append(host.getString(R.string.diag_fav_fmt, favCount)).append("\n");
+            msg.append(host.getString(R.string.diag_pls_fmt, allPls.size())).append("\n");
             for (KeoDatabase.PlaylistItem p : allPls) {
                 int[] c = countsByPl.get(p.id);
                 msg.append("   - ").append(p.name)
                         .append(" [").append("m3u".equalsIgnoreCase(p.type) ? "M3U" : "XTREAM").append("]")
                         .append(p.enabled ? " ✅" : " ⏸")
-                        .append(c != null ? (" (" + c[0] + " TV, " + c[1] + " films, " + c[2] + " séries)") : "")
+                        .append(c != null ? (" (" + c[0] + " / " + c[1] + " / " + c[2] + ")") : "")
                         .append("\n");
             }
-            msg.append("• Mémoire RAM : ").append(usedMb).append(" Mo / ").append(maxMb).append(" Mo\n");
+            msg.append(host.getString(R.string.diag_ram_fmt, usedMb, maxMb)).append("\n");
 
             final boolean[] suppressRestore = new boolean[]{false};
             AlertDialog dialog = new AlertDialog.Builder(host)
-                    .setTitle("Diagnostic KeoTV")
+                    .setTitle(host.getString(R.string.diag_title))
                     .setMessage(msg.toString())
-                    .setPositiveButton("Fermer", null)
-                    .setNeutralButton("Purger Cache TV", (d, which) -> {
+                    .setPositiveButton(host.getString(R.string.btn_close), null)
+                    .setNeutralButton(host.getString(R.string.diag_purge_btn), (d, which) -> {
                         suppressRestore[0] = true;
                         host.db.purgeCache(true);
                         host.loadLocalData();
                         host.triggerSync();
                     })
-                    .setNegativeButton("Réinitialisation Usine", (d, which) -> {
+                    .setNegativeButton(host.getString(R.string.diag_reset_btn), (d, which) -> {
                         suppressRestore[0] = true;
                         performFactoryReset();
                     })
@@ -1974,9 +2011,9 @@ final class SettingsDialogs {
 
         try {
             new AlertDialog.Builder(host)
-                    .setTitle("⚠️ Nettoyage et Réinitialisation Complète")
-                    .setMessage("Voulez-vous réinitialiser complètement KeoTV à zéro ?\n\nToutes les chaînes, films, séries, comptes et paramètres en mémoire seront entièrement effacés.")
-                    .setPositiveButton("Oui, tout effacer", (dialog, which) -> {
+                    .setTitle(host.getString(R.string.reset_title))
+                    .setMessage(host.getString(R.string.reset_msg))
+                    .setPositiveButton(host.getString(R.string.reset_confirm_btn), (dialog, which) -> {
                         try {
                             host.db.purgeCache(false);
                             host.getSharedPreferences("keotv_prefs", Context.MODE_PRIVATE).edit().clear().apply();
@@ -1986,18 +2023,18 @@ final class SettingsDialogs {
                             host.selectedCategory = null;
                             host.refreshPlaylistCacheAndPills();
                             host.loadLocalData();
-                            if (host.tvHeaderSyncInfo != null) host.tvHeaderSyncInfo.setText("Aucun compte configuré");
+                            if (host.tvHeaderSyncInfo != null) host.tvHeaderSyncInfo.setText(host.getString(R.string.main_no_account));
                             if (host.tvStatusBadge != null) {
-                                host.tvStatusBadge.setText("⚪ Réinitialisé");
+                                host.tvStatusBadge.setText(host.getString(R.string.reset_badge));
                                 host.tvStatusBadge.setBackgroundColor(0xFF1E293B);
                             }
-                            Toast.makeText(host, "KeoTV a été remis à zéro avec succès.", Toast.LENGTH_LONG).show();
+                            Toast.makeText(host, host.getString(R.string.reset_done), Toast.LENGTH_LONG).show();
                             host.mainHandler.postDelayed(host::showCloudSyncDialog, 400);
                         } catch (Exception e) {
-                            Toast.makeText(host, "Erreur réinitialisation : " + e.getMessage(), Toast.LENGTH_LONG).show();
+                            Toast.makeText(host, host.getString(R.string.reset_err, e.getMessage()), Toast.LENGTH_LONG).show();
                         }
                     })
-                    .setNegativeButton("Annuler", null)
+                    .setNegativeButton(host.getString(R.string.btn_cancel), null)
                     .show();
         } catch (Throwable t) {
             Log.e(MainActivity.TAG, "Failed to show reset dialog", t);

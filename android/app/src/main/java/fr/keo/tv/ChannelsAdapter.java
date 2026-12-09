@@ -664,8 +664,8 @@ import java.util.concurrent.ConcurrentHashMap;
                     }
                     if (rawCurIdx == -1) rawCurIdx = 0;
 
-                    // Window: up to 10 past programs, current, and up to 6 future programs
-                    int startWindow = Math.max(0, rawCurIdx - 10);
+                    // Window: up to 24 past programs, current, and up to 6 future programs
+                    int startWindow = Math.max(0, rawCurIdx - 24);
                     int endWindow = Math.min(progs.size(), rawCurIdx + 7);
                     for (int i = startWindow; i < endWindow; i++) {
                         cachedPrograms.add(progs.get(i));
@@ -686,6 +686,38 @@ import java.util.concurrent.ConcurrentHashMap;
                 boolean channelHasReplay = (ch != null && ch.tvArchive == 1) || "replay".equals(host.currentType);
 
                 LayoutInflater inflater = LayoutInflater.from(itemView.getContext());
+                if (channelHasReplay && ch != null) {
+                    final KeoDatabase.ChannelItem replayCh = ch;
+                    int daysBadge = (ch.tvArchiveDuration > 0 && ch.tvArchiveDuration <= 14) ? ch.tvArchiveDuration : 7;
+                    View allReplayCard = inflater.inflate(R.layout.item_epg_slot, layoutEpgSlots, false);
+                    allReplayCard.setFocusable(false);
+                    allReplayCard.setClickable(true);
+                    GradientDrawable allBg = new GradientDrawable();
+                    allBg.setColor(0xFF064E3B);
+                    allBg.setCornerRadius(host.dpToPx(6));
+                    allBg.setStroke(host.dpToPx(1), 0xFF10B981);
+                    allReplayCard.setBackground(allBg);
+                    TextView tvAllTime = allReplayCard.findViewById(R.id.tv_slot_time);
+                    TextView tvAllTitle = allReplayCard.findViewById(R.id.tv_slot_title);
+                    TextView tvAllBadge = allReplayCard.findViewById(R.id.tv_slot_badge);
+                    ProgressBar pbAll = allReplayCard.findViewById(R.id.pb_slot_progress);
+                    if (tvAllTime != null) {
+                        tvAllTime.setText("5–" + daysBadge + "j");
+                        tvAllTime.setTextColor(0xFFA7F3D0);
+                    }
+                    if (tvAllTitle != null) {
+                        tvAllTitle.setText(host.getString(R.string.timeline_all_replays_days, daysBadge));
+                        tvAllTitle.setTextColor(Color.WHITE);
+                    }
+                    if (tvAllBadge != null) tvAllBadge.setVisibility(View.GONE);
+                    if (pbAll != null) pbAll.setVisibility(View.GONE);
+                    allReplayCard.setOnClickListener(v -> {
+                        host.selectChannel(replayCh);
+                        host.showCatchupDialog(replayCh);
+                    });
+                    layoutEpgSlots.addView(allReplayCard);
+                }
+
                 for (int i = 0; i < cachedPrograms.size(); i++) {
                     XtreamClient.EpgProgram p = cachedPrograms.get(i);
                     View slot = inflater.inflate(R.layout.item_epg_slot, layoutEpgSlots, false);
@@ -714,7 +746,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
                     if (isCurrent) {
                         tvBadge.setVisibility(View.VISIBLE);
-                        tvBadge.setText("● DIRECT");
+                        tvBadge.setText(host.getString(R.string.timeline_badge_live));
                         tvBadge.setTextColor(0xFF38BDF8);
                         pb.setVisibility(View.VISIBLE);
                         long totalSec = p.stopTimestamp - p.startTimestamp;
@@ -724,7 +756,7 @@ import java.util.concurrent.ConcurrentHashMap;
                         }
                     } else if (isPast && hasReplay) {
                         tvBadge.setVisibility(View.VISIBLE);
-                        tvBadge.setText("🔄 REPLAY");
+                        tvBadge.setText(host.getString(R.string.timeline_badge_replay));
                         tvBadge.setTextColor(0xFF10B981);
                         pb.setVisibility(View.GONE);
                     } else {
