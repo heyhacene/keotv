@@ -68,7 +68,7 @@ interface TVGuideProps {
   isPastUnlocked?: boolean;
   onTogglePastUnlocked?: (unlocked: boolean) => void;
   onEnterEpgGrid?: (channelIndex: number, offset: number) => void;
-  activeSection?: 'live' | 'vod' | 'series' | 'fav';
+  activeSection?: 'live' | 'vod' | 'series' | 'fav' | 'replay';
   serverCreds?: { serverUrl: string; username: string; password: string } | null;
   boundaryHit?: { pane: string; boundary: 'top' | 'bottom'; time: number } | null;
   isModalCovering?: boolean;

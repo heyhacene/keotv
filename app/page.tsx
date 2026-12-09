@@ -591,7 +591,7 @@ export default function KeoTVHome() {
                 activePl = savedConfig;
               }
             }
-            if (activePl?.server_url) {
+            if (activePl?.server_url && activePl.username && activePl.password) {
               rawList = await fetchRecentlyAddedVod({
                 serverUrl: activePl.server_url,
                 username: activePl.username,
@@ -612,7 +612,7 @@ export default function KeoTVHome() {
               activePl = savedConfig;
             }
           }
-          if (activePl?.server_url) {
+          if (activePl?.server_url && activePl.username && activePl.password) {
             rawList = await fetchRecentlyAddedVod({
               serverUrl: activePl.server_url,
               username: activePl.username,

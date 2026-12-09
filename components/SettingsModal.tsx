@@ -70,6 +70,8 @@ interface SettingsModalProps {
   onEpgOverlayPositionChange?: (position: 'bottom' | 'top') => void;
   excludedPrefixes?: string[];
   onUpdateExcludedPrefixes?: (prefixes: string[]) => void;
+  parentalCategories?: any[];
+  onToggleAdultCategory?: (categoryId: string, isAdult: boolean) => void;
 }
 
 const TABS: Array<{ id: 'playlists' | 'diagnostic' | 'controls' | 'categories' | 'parental' | 'player' | 'sync' | 'update' | 'feedback'; label: string; icon: any }> = [

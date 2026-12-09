@@ -491,7 +491,7 @@ export default function WebSyncDashboard() {
           <div className="bg-slate-900 border border-emerald-500/30 rounded-3xl p-6 shadow-2xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
             <div className="flex items-center space-x-4">
               <div className="w-14 h-14 rounded-2xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center font-bold text-xl flex-shrink-0">
-                {(currentUser.user_label || currentUser.email).slice(0, 2).toUpperCase()}
+                {(currentUser.user_label || currentUser.email || 'KT').slice(0, 2).toUpperCase()}
               </div>
               <div>
                 <div className="flex items-center space-x-2">

@@ -17,6 +17,7 @@ export interface Channel {
   type?: string;
   stream_id?: number | string;
   has_archive?: boolean;
+  has_catchup?: boolean;
   archive_days?: number;
   /** Provider catalog insertion date (Xtream `added`, unix seconds). Distinct from the movie release date. */
   added?: number;

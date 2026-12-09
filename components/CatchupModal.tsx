@@ -68,9 +68,13 @@ export const CatchupModal: React.FC<CatchupModalProps> = ({
     let isCancelled = false;
 
     async function loadPrograms() {
+      if (!channel) {
+        setLoading(false);
+        return;
+      }
       setLoading(true);
       try {
-        const streamId = channel?.stream_id || (channel?.id.match(/\d+$/) ? channel?.id.match(/\d+$/)![0] : null);
+        const streamId = channel.stream_id || (channel.id.match(/\d+$/) ? channel.id.match(/\d+$/)![0] : null);
         if (serverCreds && streamId) {
           const list = await EPGService.fetchXtreamFullEpg({
             serverUrl: serverCreds.serverUrl,
