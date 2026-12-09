@@ -62,10 +62,7 @@ public class KeoDatabaseTest {
     }
 
     private static KeoDatabase.CategoryItem makeCategory(String id, String name, String type, String playlistId) {
-        KeoDatabase.CategoryItem cat = new KeoDatabase.CategoryItem();
-        cat.id = id;
-        cat.name = name;
-        cat.type = type;
+        KeoDatabase.CategoryItem cat = new KeoDatabase.CategoryItem(id, name, type, 0, 0);
         cat.playlistId = playlistId;
         return cat;
     }
