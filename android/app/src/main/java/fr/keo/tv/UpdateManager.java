@@ -56,6 +56,22 @@ public class UpdateManager {
     public static void checkForUpdates(final Context context, final boolean manualCheck) {
         if (!isActivitySafe(context)) return;
 
+        if (!BuildConfig.ENABLE_SELF_UPDATE) {
+            if (!manualCheck) return;
+            try {
+                Intent marketIntent = new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + context.getPackageName()));
+                context.startActivity(marketIntent);
+            } catch (Exception e) {
+                try {
+                    Intent webIntent = new Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=" + context.getPackageName()));
+                    context.startActivity(webIntent);
+                } catch (Exception ignored) {
+                    postToast(context, "Mises à jour gérées par Google Play Store.");
+                }
+            }
+            return;
+        }
+
         executor.execute(new Runnable() {
             @Override
             public void run() {

@@ -36,7 +36,13 @@ public final class SecureVault {
     private static final String PIN_PREFIX_SHA1 = "pin_v2_sha1:";
     private static final int PIN_ITERATIONS = 100000;
 
+    private static volatile boolean keystoreUnavailable = false;
+
     private SecureVault() {}
+
+    public static boolean isKeystoreUnavailable() {
+        return keystoreUnavailable;
+    }
 
     public static boolean isEncrypted(String value) {
         return value != null && value.startsWith(ENC_PREFIX);
@@ -56,6 +62,7 @@ public final class SecureVault {
             System.arraycopy(ciphertext, 0, combined, iv.length, ciphertext.length);
             return ENC_PREFIX + encodeBase64NoWrap(combined);
         } catch (Exception e) {
+            keystoreUnavailable = true;
             Log.e(TAG, "Erreur chiffrement Keystore: " + e.getMessage());
             return plaintext;
         }

@@ -8217,10 +8217,7 @@ public class MainActivity extends AppCompatActivity {
                         && !"cat_vod_for_you".equals(item.id) && !"cat_series_for_you".equals(item.id);
                 if (showDot) {
                     holder.dotPlaylist.setVisibility(View.VISIBLE);
-                    GradientDrawable d = new GradientDrawable();
-                    d.setShape(GradientDrawable.OVAL);
-                    d.setColor(PlaylistManager.parseColorSafe(pl.colorHex));
-                    holder.dotPlaylist.setBackground(d);
+                    holder.dotDrawable.setColor(PlaylistManager.parseColorSafe(pl.colorHex));
                 } else {
                     holder.dotPlaylist.setVisibility(View.GONE);
                 }
@@ -8288,10 +8285,15 @@ public class MainActivity extends AppCompatActivity {
 
         class ViewHolder extends RecyclerView.ViewHolder {
             View dotPlaylist;
+            final GradientDrawable dotDrawable = new GradientDrawable();
             TextView tvName, tvCount;
             ViewHolder(View v) {
                 super(v);
                 dotPlaylist = v.findViewById(R.id.view_category_playlist_dot);
+                dotDrawable.setShape(GradientDrawable.OVAL);
+                if (dotPlaylist != null) {
+                    dotPlaylist.setBackground(dotDrawable);
+                }
                 tvName = v.findViewById(R.id.tv_category_name);
                 tvCount = v.findViewById(R.id.tv_category_count);
             }
@@ -8563,11 +8565,8 @@ public class MainActivity extends AppCompatActivity {
                         int accent = PlaylistManager.parseColorSafe(srcPl.colorHex);
                         holder.tvSourceBadge.setText("● " + srcPl.name);
                         holder.tvSourceBadge.setTextColor(accent);
-                        GradientDrawable b = new GradientDrawable();
-                        b.setColor(PlaylistManager.withAlpha(accent, 38));
-                        b.setCornerRadius(dpToPx(4));
-                        b.setStroke(dpToPx(1), PlaylistManager.withAlpha(accent, 110));
-                        holder.tvSourceBadge.setBackground(b);
+                        holder.sourceBadgeDrawable.setColor(PlaylistManager.withAlpha(accent, 38));
+                        holder.sourceBadgeDrawable.setStroke(dpToPx(1), PlaylistManager.withAlpha(accent, 110));
                         holder.tvSourceBadge.setVisibility(View.VISIBLE);
                     } else {
                         holder.tvSourceBadge.setVisibility(View.GONE);
@@ -8812,6 +8811,7 @@ public class MainActivity extends AppCompatActivity {
 
             // Live fields
             TextView tvNum, tvName, tvRes, tvSourceBadge, tvFavStar, tvReplayBadge, tvEpg;
+            final GradientDrawable sourceBadgeDrawable = new GradientDrawable();
             ImageView ivLogo;
             HorizontalScrollView layoutEpgTimeline;
             LinearLayout layoutEpgSlots;
@@ -8848,6 +8848,10 @@ public class MainActivity extends AppCompatActivity {
                     tvName = v.findViewById(R.id.tv_channel_name);
                     tvRes = v.findViewById(R.id.tv_channel_res);
                     tvSourceBadge = v.findViewById(R.id.tv_channel_source_badge);
+                    sourceBadgeDrawable.setCornerRadius(dpToPx(4));
+                    if (tvSourceBadge != null) {
+                        tvSourceBadge.setBackground(sourceBadgeDrawable);
+                    }
                     tvFavStar = v.findViewById(R.id.tv_channel_fav_star);
                     tvReplayBadge = v.findViewById(R.id.tv_channel_replay_badge);
                     tvEpg = v.findViewById(R.id.tv_channel_epg);

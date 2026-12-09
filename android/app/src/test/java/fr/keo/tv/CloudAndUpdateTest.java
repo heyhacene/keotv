@@ -14,9 +14,14 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 
+import javax.net.ssl.HostnameVerifier;
+import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SSLSocketFactory;
+
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 public class CloudAndUpdateTest {
@@ -33,6 +38,17 @@ public class CloudAndUpdateTest {
         assertTrue(TlsTrust.isCertificateProblem(nestedCert));
         assertFalse(TlsTrust.isCertificateProblem(new SocketTimeoutException("timeout")));
         assertFalse(TlsTrust.isCertificateProblem(null));
+    }
+
+    @Test
+    public void tlsInitDoesNotOverrideGlobalHttpsDefaults() {
+        SSLSocketFactory beforeFactory = HttpsURLConnection.getDefaultSSLSocketFactory();
+        HostnameVerifier beforeVerifier = HttpsURLConnection.getDefaultHostnameVerifier();
+        TlsTrust.clear(null);
+        TlsTrust.init(null);
+        assertFalse(TlsTrust.hasTrustedHosts());
+        assertSame(beforeFactory, HttpsURLConnection.getDefaultSSLSocketFactory());
+        assertSame(beforeVerifier, HttpsURLConnection.getDefaultHostnameVerifier());
     }
 
     @Test

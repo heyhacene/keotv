@@ -4,6 +4,13 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.util.Log;
 
+import androidx.annotation.OptIn;
+import androidx.media3.common.util.UnstableApi;
+import androidx.media3.datasource.DataSource;
+import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.datasource.okhttp.OkHttpDataSource;
+
+import java.net.HttpURLConnection;
 import java.net.Socket;
 import java.net.URL;
 import java.security.KeyStore;
@@ -14,6 +21,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
 import javax.net.ssl.HostnameVerifier;
 import javax.net.ssl.HttpsURLConnection;
@@ -22,15 +30,18 @@ import javax.net.ssl.SSLEngine;
 import javax.net.ssl.SSLPeerUnverifiedException;
 import javax.net.ssl.SSLSession;
 import javax.net.ssl.SSLSocket;
+import javax.net.ssl.SSLSocketFactory;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
 import javax.net.ssl.X509ExtendedTrustManager;
 import javax.net.ssl.X509TrustManager;
 
+import okhttp3.OkHttpClient;
+
 /**
- * Validation HTTPS standard (certificats du système) pour toute l'application, avec une seule
- * exception : les serveurs que l'utilisateur a explicitement choisi d'approuver (un par un).
- * Les connexions vers Supabase, GitHub, etc. restent donc toujours vérifiées.
+ * Validation HTTPS stricte par défaut (certificats du système pour toute l'application).
+ * Lorsqu'un utilisateur approuve explicitement un serveur IPTV auto-signé, l'exception
+ * n'est appliquée qu'aux connexions ciblées vers ce serveur précis — jamais globalement sur le processus.
  */
 public final class TlsTrust {
 
@@ -39,11 +50,13 @@ public final class TlsTrust {
     private static final String KEY_HOSTS = "trusted_hosts";
 
     private static final Set<String> TRUSTED = Collections.synchronizedSet(new HashSet<String>());
-    private static boolean initialized = false;
+    private static volatile SSLSocketFactory hostAwareSocketFactory;
+    private static volatile X509TrustManager hostAwareTrustManager;
+    private static volatile HostnameVerifier hostAwareVerifier;
 
     private TlsTrust() {}
 
-    /** À appeler au démarrage de chaque écran : recharge la liste et installe la validation (une seule fois). */
+    /** À appeler au démarrage : recharge uniquement la liste des serveurs IPTV approuvés. */
     public static synchronized void init(Context context) {
         if (context != null) {
             SharedPreferences prefs = context.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
@@ -55,23 +68,71 @@ public final class TlsTrust {
                 }
             }
         }
-        if (initialized) return;
+    }
+
+    public static boolean hasTrustedHosts() {
+        return !TRUSTED.isEmpty();
+    }
+
+    /**
+     * Applique l'exception TLS uniquement sur cette connexion HttpURLConnection si et seulement si
+     * son hôte fait partie de la liste blanche approuvée par l'utilisateur.
+     */
+    public static void configureConnection(HttpURLConnection conn, String urlStr) {
+        if (!(conn instanceof HttpsURLConnection)) return;
+        String host = hostOf(urlStr);
+        if (!isTrusted(host)) return;
+        ensureHostAwareTls();
+        if (hostAwareSocketFactory != null && hostAwareVerifier != null) {
+            HttpsURLConnection https = (HttpsURLConnection) conn;
+            https.setSSLSocketFactory(hostAwareSocketFactory);
+            https.setHostnameVerifier(hostAwareVerifier);
+        }
+    }
+
+    @OptIn(markerClass = UnstableApi.class)
+    public static DataSource.Factory createHttpDataSourceFactory(String userAgent, int connectTimeoutMs, int readTimeoutMs) {
+        String ua = (userAgent != null && !userAgent.isEmpty()) ? userAgent : "KeoTV/1.4";
+        if (!hasTrustedHosts()) {
+            return new DefaultHttpDataSource.Factory()
+                    .setUserAgent(ua)
+                    .setAllowCrossProtocolRedirects(true)
+                    .setConnectTimeoutMs(connectTimeoutMs)
+                    .setReadTimeoutMs(readTimeoutMs);
+        }
+        ensureHostAwareTls();
+        OkHttpClient.Builder clientBuilder = new OkHttpClient.Builder()
+                .connectTimeout(connectTimeoutMs, TimeUnit.MILLISECONDS)
+                .readTimeout(readTimeoutMs, TimeUnit.MILLISECONDS)
+                .followRedirects(true)
+                .followSslRedirects(true);
+        if (hostAwareSocketFactory != null && hostAwareTrustManager != null && hostAwareVerifier != null) {
+            clientBuilder.sslSocketFactory(hostAwareSocketFactory, hostAwareTrustManager);
+            clientBuilder.hostnameVerifier(hostAwareVerifier);
+        }
+        return new OkHttpDataSource.Factory(clientBuilder.build())
+                .setUserAgent(ua);
+    }
+
+    private static synchronized void ensureHostAwareTls() {
+        if (hostAwareSocketFactory != null && hostAwareTrustManager != null && hostAwareVerifier != null) {
+            return;
+        }
         try {
             final HostnameVerifier systemVerifier = HttpsURLConnection.getDefaultHostnameVerifier();
-            TrustManager tm = new HostAwareTrustManager(systemTrustManager());
+            X509TrustManager tm = new HostAwareTrustManager(systemTrustManager());
             SSLContext sc = SSLContext.getInstance("TLS");
             sc.init(null, new TrustManager[]{tm}, null);
-            HttpsURLConnection.setDefaultSSLSocketFactory(sc.getSocketFactory());
-            HttpsURLConnection.setDefaultHostnameVerifier(new HostnameVerifier() {
+            hostAwareTrustManager = tm;
+            hostAwareSocketFactory = sc.getSocketFactory();
+            hostAwareVerifier = new HostnameVerifier() {
                 @Override
                 public boolean verify(String hostname, SSLSession session) {
                     return isTrusted(hostname) || systemVerifier.verify(hostname, session);
                 }
-            });
-            initialized = true;
+            };
         } catch (Exception e) {
-            // En cas d'échec on laisse la validation stricte par défaut de la plateforme (jamais d'accès permissif).
-            Log.e(TAG, "Initialisation TLS impossible, validation système conservée : " + e.getMessage());
+            Log.e(TAG, "Initialisation TLS ciblée impossible : " + e.getMessage());
         }
     }
 

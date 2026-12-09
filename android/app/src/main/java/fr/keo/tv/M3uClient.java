@@ -347,6 +347,7 @@ public final class M3uClient {
         for (int hops = 0; hops < 4; hops++) {
             URL url = new URL(current);
             HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+            TlsTrust.configureConnection(conn, current);
             conn.setRequestMethod("GET");
             conn.setRequestProperty("User-Agent", USER_AGENT);
             conn.setRequestProperty("Accept-Encoding", "gzip");

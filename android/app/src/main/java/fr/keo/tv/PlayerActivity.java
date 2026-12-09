@@ -48,8 +48,10 @@ import androidx.media3.common.TrackSelectionOverride;
 import androidx.media3.common.TrackSelectionParameters;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.util.UnstableApi;
+import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.datasource.HttpDataSource;
+import androidx.media3.session.MediaSession;
 import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
@@ -122,6 +124,7 @@ public class PlayerActivity extends AppCompatActivity {
     public static final String KEY_POSITIONS_JSON = "positions_json";
 
     private ExoPlayer player;
+    private MediaSession mediaSession;
     private boolean singleStreamMode = false;
 
     // Rich EPG info overlay views
@@ -1242,11 +1245,10 @@ public class PlayerActivity extends AppCompatActivity {
             }
         }
 
-        DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory()
-                .setUserAgent(pendingUserAgent)
-                .setAllowCrossProtocolRedirects(true)
-                .setConnectTimeoutMs(isReplayCascade ? 3500 : 8000)
-                .setReadTimeoutMs(isReplayCascade ? 5000 : 10000);
+        DataSource.Factory httpFactory = TlsTrust.createHttpDataSourceFactory(
+                pendingUserAgent,
+                isReplayCascade ? 3500 : 8000,
+                isReplayCascade ? 5000 : 10000);
 
         int minBufferMs = isReplayCascade ? 20000 : 2500;
         int maxBufferMs = isReplayCascade ? 60000 : 15000;
@@ -1280,6 +1282,15 @@ public class PlayerActivity extends AppCompatActivity {
                 .setWakeMode(C.WAKE_MODE_NETWORK)
                 .build();
         playerView.setPlayer(player);
+        if (mediaSession != null) {
+            try { mediaSession.release(); } catch (Exception ignored) {}
+            mediaSession = null;
+        }
+        try {
+            mediaSession = new MediaSession.Builder(this, player)
+                    .setId("keotv_session_" + System.currentTimeMillis())
+                    .build();
+        } catch (Exception ignored) {}
 
         List<MediaItem> items = new ArrayList<>();
         List<String> validUrls = new ArrayList<>();
@@ -2007,6 +2018,7 @@ public class PlayerActivity extends AppCompatActivity {
 
                 URL url = new URL(apiUrl);
                 HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                TlsTrust.configureConnection(conn, apiUrl);
                 conn.setConnectTimeout(3000);
                 conn.setReadTimeout(3000);
                 conn.setRequestProperty("User-Agent", pendingUserAgent != null ? pendingUserAgent : "IPTVSmartersPro/3.1.5 (Linux; Android 12)");
@@ -2518,11 +2530,7 @@ public class PlayerActivity extends AppCompatActivity {
 
         releasePrefetchPlayer();
         try {
-            DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory()
-                    .setUserAgent(pendingUserAgent)
-                    .setAllowCrossProtocolRedirects(true)
-                    .setConnectTimeoutMs(6000)
-                    .setReadTimeoutMs(8000);
+            DataSource.Factory httpFactory = TlsTrust.createHttpDataSourceFactory(pendingUserAgent, 6000, 8000);
             // Small buffer: we only want the connection open + first segments, not a deep buffer
             DefaultLoadControl lc = new DefaultLoadControl.Builder()
                     .setBufferDurationsMs(1500, 4000, 500, 1000)
@@ -3143,6 +3151,12 @@ public class PlayerActivity extends AppCompatActivity {
         try {
             epgFetchExecutor.shutdownNow();
         } catch (Exception ignored) {}
+        if (mediaSession != null) {
+            try {
+                mediaSession.release();
+            } catch (Exception ignored) {}
+            mediaSession = null;
+        }
         if (player != null) {
             player.release();
             player = null;

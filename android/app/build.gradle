@@ -13,6 +13,22 @@ android {
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    buildFeatures {
+        buildConfig true
+    }
+
+    flavorDimensions = ["distribution"]
+    productFlavors {
+        direct {
+            dimension "distribution"
+            buildConfigField "boolean", "ENABLE_SELF_UPDATE", "true"
+        }
+        playStore {
+            dimension "distribution"
+            buildConfigField "boolean", "ENABLE_SELF_UPDATE", "false"
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled true
@@ -47,11 +63,13 @@ dependencies {
     implementation 'androidx.coordinatorlayout:coordinatorlayout:1.2.0'
     implementation 'com.google.android.material:material:1.12.0'
     implementation 'androidx.core:core-splashscreen:1.0.1'
-    implementation 'androidx.media3:media3-exoplayer:1.5.1'
-    implementation 'androidx.media3:media3-exoplayer-hls:1.5.1'
-    implementation 'androidx.media3:media3-ui:1.5.1'
-    implementation 'androidx.media3:media3-datasource:1.5.1'
-    implementation 'androidx.media3:media3-common:1.5.1'
+    implementation 'androidx.media3:media3-exoplayer:1.6.1'
+    implementation 'androidx.media3:media3-exoplayer-hls:1.6.1'
+    implementation 'androidx.media3:media3-ui:1.6.1'
+    implementation 'androidx.media3:media3-datasource:1.6.1'
+    implementation 'androidx.media3:media3-datasource-okhttp:1.6.1'
+    implementation 'androidx.media3:media3-common:1.6.1'
+    implementation 'androidx.media3:media3-session:1.6.1'
     implementation 'com.google.code.gson:gson:2.10.1'
     implementation 'com.github.bumptech.glide:glide:4.16.0'
 

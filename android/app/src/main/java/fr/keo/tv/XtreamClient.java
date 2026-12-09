@@ -666,6 +666,7 @@ public class XtreamClient {
         while (redirects < 6) {
             URL url = new URL(currentUrl);
             HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+            TlsTrust.configureConnection(conn, currentUrl);
             conn.setRequestMethod("GET");
             conn.setRequestProperty("User-Agent", USER_AGENT);
             conn.setRequestProperty("Accept-Encoding", "gzip");
