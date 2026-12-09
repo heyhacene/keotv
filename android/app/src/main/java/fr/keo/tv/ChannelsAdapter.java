@@ -688,7 +688,7 @@ import java.util.concurrent.ConcurrentHashMap;
                 LayoutInflater inflater = LayoutInflater.from(itemView.getContext());
                 if (channelHasReplay && ch != null) {
                     final KeoDatabase.ChannelItem replayCh = ch;
-                    int daysBadge = (ch.tvArchiveDuration > 0 && ch.tvArchiveDuration <= 14) ? ch.tvArchiveDuration : 7;
+                    int archiveDays = ch.tvArchiveDuration;
                     View allReplayCard = inflater.inflate(R.layout.item_epg_slot, layoutEpgSlots, false);
                     allReplayCard.setFocusable(false);
                     allReplayCard.setClickable(true);
@@ -702,11 +702,13 @@ import java.util.concurrent.ConcurrentHashMap;
                     TextView tvAllBadge = allReplayCard.findViewById(R.id.tv_slot_badge);
                     ProgressBar pbAll = allReplayCard.findViewById(R.id.pb_slot_progress);
                     if (tvAllTime != null) {
-                        tvAllTime.setText("5–" + daysBadge + "j");
+                        tvAllTime.setText(host.getString(R.string.timeline_replay_card_kicker));
                         tvAllTime.setTextColor(0xFFA7F3D0);
                     }
                     if (tvAllTitle != null) {
-                        tvAllTitle.setText(host.getString(R.string.timeline_all_replays_days, daysBadge));
+                        tvAllTitle.setText(archiveDays > 0
+                                ? host.getString(R.string.timeline_all_replays_days, archiveDays)
+                                : host.getString(R.string.timeline_all_replays));
                         tvAllTitle.setTextColor(Color.WHITE);
                     }
                     if (tvAllBadge != null) tvAllBadge.setVisibility(View.GONE);
@@ -777,7 +779,7 @@ import java.util.concurrent.ConcurrentHashMap;
                             if (pl != null && "xtream".equalsIgnoreCase(pl.type)) {
                                 host.playCatchupStream(clickedCh, clickedProg, pl);
                             } else {
-                                Toast.makeText(host, "Replay disponible uniquement sur les offres Xtream compatibles", Toast.LENGTH_SHORT).show();
+                                Toast.makeText(host, host.getString(R.string.replay_only_xtream), Toast.LENGTH_SHORT).show();
                             }
                         } else if (clickedCurrent) {
                             host.launchPlayerFullscreenLive();
@@ -871,7 +873,7 @@ import java.util.concurrent.ConcurrentHashMap;
                     } else if (cachedPrograms.size() <= 1) {
                         pendingActivatePast = true;
                         host.fetchEpgForChannel(boundChannel);
-                        Toast.makeText(itemView.getContext(), "Chargement du Replay...", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(itemView.getContext(), host.getString(R.string.replay_loading), Toast.LENGTH_SHORT).show();
                         return;
                     }
                 }
@@ -894,7 +896,7 @@ import java.util.concurrent.ConcurrentHashMap;
                     } else if (cachedPrograms.size() <= 1) {
                         pendingActivateFuture = true;
                         host.fetchEpgForChannel(boundChannel);
-                        Toast.makeText(itemView.getContext(), "Chargement du guide TV...", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(itemView.getContext(), host.getString(R.string.epg_future_loading), Toast.LENGTH_SHORT).show();
                         return;
                     }
                 }

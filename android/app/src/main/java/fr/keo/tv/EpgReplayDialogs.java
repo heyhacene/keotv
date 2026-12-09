@@ -166,7 +166,7 @@ final class EpgReplayDialogs {
             if (m.find()) streamId = m.group(1);
         }
 
-        final int archiveDays = (ch.tvArchiveDuration > 0 && ch.tvArchiveDuration <= 14) ? ch.tvArchiveDuration : 7;
+        final int archiveDays = ch.tvArchiveDuration > 0 ? ch.tvArchiveDuration : 0;
         Toast.makeText(host, host.getString(R.string.replay_loading), Toast.LENGTH_SHORT).show();
         host.xtreamClient.fetchCatchupPrograms(pl.serverUrl, pl.username, pl.password, streamId, archiveDays, new XtreamClient.CatchupCallback() {
             @Override
@@ -281,7 +281,7 @@ final class EpgReplayDialogs {
                 tvSub.setPadding(0, host.dpToPx(4), 0, host.dpToPx(8));
                 root.addView(tvSub);
 
-                // Horizontal Day Selector Tabs (Today, Yesterday, -2d ... -6d)
+                // Horizontal Day Selector Tabs (all available catchup days for this channel)
                 HorizontalScrollView dayTabsScroll = new HorizontalScrollView(host);
                 dayTabsScroll.setHorizontalScrollBarEnabled(false);
                 LinearLayout dayTabsRow = new LinearLayout(host);

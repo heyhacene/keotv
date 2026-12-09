@@ -84,48 +84,123 @@ public class ReplayAndLocaleTest {
 
     @Test
     public void ensureArchiveDaysCoverageFillsMissingDaysAndKeepsRealPrograms() {
-        java.util.Calendar cal = java.util.Calendar.getInstance();
-        cal.set(java.util.Calendar.HOUR_OF_DAY, 14);
-        cal.set(java.util.Calendar.MINUTE, 0);
-        cal.set(java.util.Calendar.SECOND, 0);
-        cal.set(java.util.Calendar.MILLISECOND, 0);
-        long nowMs = cal.getTimeInMillis();
+        long nowMs = fixedAfternoonNowMs();
         long nowSec = nowMs / 1000L;
 
-        XtreamClient.EpgProgram p1 = new XtreamClient.EpgProgram();
-        p1.id = "real_today_1";
-        p1.title = "Journal TV";
-        p1.startTimestamp = nowSec - 7200L;
-        p1.stopTimestamp = nowSec - 3600L;
-        p1.startMs = p1.startTimestamp * 1000L;
-        p1.stopMs = p1.stopTimestamp * 1000L;
-
-        // Future program must be excluded by ensureArchiveDaysCoverage
-        XtreamClient.EpgProgram future = new XtreamClient.EpgProgram();
-        future.id = "future_prog";
-        future.title = "Emission future";
-        future.startTimestamp = nowSec + 3600L;
-        future.stopTimestamp = nowSec + 7200L;
-        future.startMs = future.startTimestamp * 1000L;
-        future.stopMs = future.stopTimestamp * 1000L;
+        XtreamClient.EpgProgram p1 = makeProgram("real_today_1", "Journal TV", nowSec - 7200L, nowSec - 3600L);
+        XtreamClient.EpgProgram future = makeProgram("future_prog", "Emission future", nowSec + 3600L, nowSec + 7200L);
 
         List<XtreamClient.EpgProgram> out = XtreamClient.ensureArchiveDaysCoverage(
                 java.util.Arrays.asList(p1, future), 7, nowMs);
 
         assertFalse(out.isEmpty());
-        java.text.SimpleDateFormat dayFmt = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US);
-        Set<String> coveredDays = new HashSet<>();
-        boolean foundReal = false;
-        boolean foundFuture = false;
+        Set<String> coveredDays = collectCoveredDaysAndAssertBounds(out, nowSec);
+        assertTrue(containsProgramId(out, "real_today_1"));
+        assertFalse(containsProgramId(out, "future_prog"));
+        assertEquals(7, coveredDays.size());
+    }
+
+    @Test
+    public void ensureArchiveDaysCoverageRespectsOneDayOffer() {
+        long nowMs = fixedAfternoonNowMs();
+        long nowSec = nowMs / 1000L;
+        long oneDayAgoSec = nowSec - 86400L;
+
+        XtreamClient.EpgProgram recent = makeProgram("real_recent", "Edition midi", nowSec - 7200L, nowSec - 3600L);
+        XtreamClient.EpgProgram tooOld = makeProgram("old_4d", "Emission J-4", nowSec - (4 * 86400L), nowSec - (4 * 86400L) + 3600L);
+
+        List<XtreamClient.EpgProgram> out = XtreamClient.ensureArchiveDaysCoverage(
+                java.util.Arrays.asList(recent, tooOld), 1, nowMs);
+
+        assertFalse(out.isEmpty());
+        assertTrue(containsProgramId(out, "real_recent"));
+        assertFalse(containsProgramId(out, "old_4d"));
         for (XtreamClient.EpgProgram prog : out) {
             assertTrue(prog.hasArchive);
             assertTrue(prog.stopTimestamp <= nowSec);
-            coveredDays.add(dayFmt.format(new java.util.Date(prog.startTimestamp * 1000L)));
-            if ("real_today_1".equals(prog.id)) foundReal = true;
-            if ("future_prog".equals(prog.id)) foundFuture = true;
+            assertTrue(prog.stopTimestamp >= oneDayAgoSec);
+            assertTrue(prog.startTimestamp >= oneDayAgoSec - 3600L);
         }
-        assertTrue(foundReal);
-        assertFalse(foundFuture);
-        assertEquals(7, coveredDays.size());
+    }
+
+    @Test
+    public void ensureArchiveDaysCoverageSupportsLongOffersBeyondFourteenDays() {
+        long nowMs = fixedAfternoonNowMs();
+        long nowSec = nowMs / 1000L;
+
+        XtreamClient.EpgProgram old18d = makeProgram("real_18d", "Match J-18",
+                nowSec - (18 * 86400L), nowSec - (18 * 86400L) + 5400L);
+
+        List<XtreamClient.EpgProgram> out = XtreamClient.ensureArchiveDaysCoverage(
+                java.util.Collections.singletonList(old18d), 21, nowMs);
+
+        Set<String> coveredDays = collectCoveredDaysAndAssertBounds(out, nowSec);
+        assertTrue(containsProgramId(out, "real_18d"));
+        assertTrue(coveredDays.size() >= 21);
+    }
+
+    @Test
+    public void ensureArchiveDaysCoverageWhenDurationUnspecifiedUsesRealServerProgramsOr24hFallback() {
+        long nowMs = fixedAfternoonNowMs();
+        long nowSec = nowMs / 1000L;
+
+        // With real programs from server and duration == 0: keep exact server programs without fabricating extra days
+        XtreamClient.EpgProgram pToday = makeProgram("srv_today", "Live du jour", nowSec - 7200L, nowSec - 3600L);
+        XtreamClient.EpgProgram p20d = makeProgram("srv_20d", "Archive J-20",
+                nowSec - (20 * 86400L), nowSec - (20 * 86400L) + 3600L);
+
+        List<XtreamClient.EpgProgram> realOnly = XtreamClient.ensureArchiveDaysCoverage(
+                java.util.Arrays.asList(pToday, p20d), 0, nowMs);
+        assertEquals(2, realOnly.size());
+        assertTrue(containsProgramId(realOnly, "srv_today"));
+        assertTrue(containsProgramId(realOnly, "srv_20d"));
+
+        // With empty server list and duration == 0: provide safe 24h fallback slots
+        List<XtreamClient.EpgProgram> fallback24h = XtreamClient.ensureArchiveDaysCoverage(
+                java.util.Collections.emptyList(), 0, nowMs);
+        assertFalse(fallback24h.isEmpty());
+        for (XtreamClient.EpgProgram prog : fallback24h) {
+            assertTrue(prog.hasArchive);
+            assertTrue(prog.stopTimestamp <= nowSec);
+            assertTrue(prog.startTimestamp >= nowSec - 86400L);
+        }
+    }
+
+    private static long fixedAfternoonNowMs() {
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        cal.set(java.util.Calendar.HOUR_OF_DAY, 14);
+        cal.set(java.util.Calendar.MINUTE, 0);
+        cal.set(java.util.Calendar.SECOND, 0);
+        cal.set(java.util.Calendar.MILLISECOND, 0);
+        return cal.getTimeInMillis();
+    }
+
+    private static XtreamClient.EpgProgram makeProgram(String id, String title, long startSec, long stopSec) {
+        XtreamClient.EpgProgram p = new XtreamClient.EpgProgram();
+        p.id = id;
+        p.title = title;
+        p.startTimestamp = startSec;
+        p.stopTimestamp = stopSec;
+        p.startMs = startSec * 1000L;
+        p.stopMs = stopSec * 1000L;
+        return p;
+    }
+
+    private static boolean containsProgramId(List<XtreamClient.EpgProgram> list, String id) {
+        for (XtreamClient.EpgProgram p : list) {
+            if (id.equals(p.id)) return true;
+        }
+        return false;
+    }
+
+    private static Set<String> collectCoveredDaysAndAssertBounds(List<XtreamClient.EpgProgram> list, long nowSec) {
+        java.text.SimpleDateFormat dayFmt = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US);
+        Set<String> coveredDays = new HashSet<>();
+        for (XtreamClient.EpgProgram prog : list) {
+            assertTrue(prog.hasArchive);
+            assertTrue(prog.stopTimestamp <= nowSec);
+            coveredDays.add(dayFmt.format(new java.util.Date(prog.startTimestamp * 1000L)));
+        }
+        return coveredDays;
     }
 }
