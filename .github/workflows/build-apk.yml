@@ -25,6 +25,10 @@ jobs:
         with:
           distribution: 'zulu'
           java-version: 21
+          cache: 'gradle'
+          cache-dependency-path: |
+            android/*.gradle
+            android/app/*.gradle
 
       - name: Configuration du SDK Android
         uses: android-actions/setup-android@v4
