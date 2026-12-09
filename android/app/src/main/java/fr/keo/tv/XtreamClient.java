@@ -1236,85 +1236,60 @@ public class XtreamClient {
                 String encUser = URLEncoder.encode(username != null ? username : "", "UTF-8");
                 String encPass = URLEncoder.encode(password != null ? password : "", "UTF-8");
                 String server = serverUrl.replaceAll("/+$", "");
-                String catchupUrl = server + "/player_api.php?username=" + encUser + "&password=" + encPass + "&action=get_simple_data_table&stream_id=" + streamId;
-
-                String jsonStr = fetchUrl(catchupUrl);
-                JsonObject root = JsonParser.parseString(jsonStr).getAsJsonObject();
+                long nowSec = System.currentTimeMillis() / 1000L;
                 List<EpgProgram> list = new ArrayList<>();
                 SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
 
-                if (root.has("epg_listings") && root.get("epg_listings").isJsonArray()) {
-                    for (JsonElement el : root.getAsJsonArray("epg_listings")) {
-                        if (!el.isJsonObject()) continue;
-                        JsonObject obj = el.getAsJsonObject();
-                        int hasArchive = getOptInt(obj, "has_archive", 1);
-                        if (hasArchive == 0) continue;
-
-                        EpgProgram p = new EpgProgram();
-                        p.id = getOptString(obj, "id", "");
-                        p.title = decodeBase64IfEncoded(getOptString(obj, "title", "Programme TV"));
-                        p.desc = decodeBase64IfEncoded(getOptString(obj, "description", ""));
-                        p.start = getOptString(obj, "start", "");
-                        p.stop = getOptString(obj, "end", "");
-
-                        try {
-                            if (obj.has("start_timestamp")) {
-                                p.startTimestamp = obj.get("start_timestamp").getAsLong();
-                            } else if (!p.start.isEmpty()) {
-                                Date d = sdf.parse(p.start);
-                                if (d != null) p.startTimestamp = d.getTime() / 1000L;
-                            }
-                            if (obj.has("stop_timestamp")) {
-                                p.stopTimestamp = obj.get("stop_timestamp").getAsLong();
-                            } else if (!p.stop.isEmpty()) {
-                                Date d = sdf.parse(p.stop);
-                                if (d != null) p.stopTimestamp = d.getTime() / 1000L;
-                            }
-                            if (p.stopTimestamp > p.startTimestamp) {
-                                p.durationMinutes = (int) ((p.stopTimestamp - p.startTimestamp) / 60);
-                            }
-                            p.startMs = p.startTimestamp * 1000L;
-                            p.stopMs = p.stopTimestamp * 1000L;
-                        } catch (Exception ignored) {}
-
-                        list.add(p);
-                    }
-                }
-
-                // If get_simple_data_table returned no archives, try short EPG
-                if (list.isEmpty()) {
-                    String shortUrl = server + "/player_api.php?username=" + encUser + "&password=" + encPass + "&action=get_short_epg&stream_id=" + streamId + "&limit=20";
-                    String shortJson = fetchUrl(shortUrl);
-                    JsonObject shortRoot = JsonParser.parseString(shortJson).getAsJsonObject();
-                    if (shortRoot.has("epg_listings") && shortRoot.get("epg_listings").isJsonArray()) {
-                        long nowSec = System.currentTimeMillis() / 1000L;
-                        for (JsonElement el : shortRoot.getAsJsonArray("epg_listings")) {
+                try {
+                    String catchupUrl = server + "/player_api.php?username=" + encUser + "&password=" + encPass + "&action=get_simple_data_table&stream_id=" + streamId;
+                    String jsonStr = fetchUrl(catchupUrl);
+                    JsonObject root = JsonParser.parseString(jsonStr).getAsJsonObject();
+                    if (root.has("epg_listings") && root.get("epg_listings").isJsonArray()) {
+                        for (JsonElement el : root.getAsJsonArray("epg_listings")) {
                             if (!el.isJsonObject()) continue;
                             JsonObject obj = el.getAsJsonObject();
-                            EpgProgram p = new EpgProgram();
-                            p.id = getOptString(obj, "id", "");
-                            p.title = decodeBase64IfEncoded(getOptString(obj, "title", "Programme TV"));
-                            p.desc = decodeBase64IfEncoded(getOptString(obj, "description", ""));
-                            p.start = getOptString(obj, "start", "");
-                            p.stop = getOptString(obj, "end", "");
-                            try {
-                                if (obj.has("start_timestamp")) {
-                                    p.startTimestamp = obj.get("start_timestamp").getAsLong();
-                                }
-                                if (obj.has("stop_timestamp")) {
-                                    p.stopTimestamp = obj.get("stop_timestamp").getAsLong();
-                                }
-                                if (p.stopTimestamp > p.startTimestamp) {
-                                    p.durationMinutes = (int) ((p.stopTimestamp - p.startTimestamp) / 60);
-                                }
-                                p.startMs = p.startTimestamp * 1000L;
-                                p.stopMs = p.stopTimestamp * 1000L;
-                            } catch (Exception ignored) {}
-
-                            if (p.stopTimestamp > 0 && p.stopTimestamp <= nowSec) {
+                            int hasArchive = obj.has("has_archive") ? getOptInt(obj, "has_archive", 1) : 1;
+                            if (hasArchive == 0) continue;
+                            EpgProgram p = parseProgramFromJson(obj, sdf);
+                            if (p != null && p.stopTimestamp > 0 && p.stopTimestamp <= nowSec) {
+                                p.hasArchive = true;
                                 list.add(p);
                             }
                         }
+                    }
+                } catch (Exception e) {
+                    Log.w(TAG, "get_simple_data_table failed: " + e.getMessage());
+                }
+
+                // Fallback 1: full get_epg (past programs only)
+                if (list.isEmpty()) {
+                    try {
+                        String epgUrl = server + "/player_api.php?username=" + encUser + "&password=" + encPass + "&action=get_epg&stream_id=" + streamId;
+                        String epgJson = fetchUrl(epgUrl);
+                        for (EpgProgram p : parseEpgListingsFromJson(epgJson, sdf)) {
+                            if (p.stopTimestamp > 0 && p.stopTimestamp <= nowSec) {
+                                p.hasArchive = true;
+                                list.add(p);
+                            }
+                        }
+                    } catch (Exception e) {
+                        Log.w(TAG, "get_epg catchup fallback failed: " + e.getMessage());
+                    }
+                }
+
+                // Fallback 2: short EPG (past programs only)
+                if (list.isEmpty()) {
+                    try {
+                        String shortUrl = server + "/player_api.php?username=" + encUser + "&password=" + encPass + "&action=get_short_epg&stream_id=" + streamId + "&limit=20";
+                        String shortJson = fetchUrl(shortUrl);
+                        for (EpgProgram p : parseEpgListingsFromJson(shortJson, sdf)) {
+                            if (p.stopTimestamp > 0 && p.stopTimestamp <= nowSec) {
+                                p.hasArchive = true;
+                                list.add(p);
+                            }
+                        }
+                    } catch (Exception e) {
+                        Log.w(TAG, "get_short_epg catchup fallback failed: " + e.getMessage());
                     }
                 }
 

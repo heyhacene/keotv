@@ -5,6 +5,105 @@
     <string name="package_name">fr.keo.tv</string>
     <string name="custom_url_scheme">fr.keo.tv</string>
 
+    <!-- Navigation & onglets -->
+    <string name="nav_live">📺\nDIRECT</string>
+    <string name="nav_replay">🔄\nREPLAY</string>
+    <string name="nav_vod">🎬\nFILMS</string>
+    <string name="nav_series">🍿\nSÉRIES</string>
+    <string name="nav_favs">⭐\nFAVORIS</string>
+    <string name="nav_search">🔍\nCHERCHER</string>
+    <string name="nav_settings">⚙️\nOPTIONS</string>
+    <string name="nav_sync">☁️\nSYNCHRO</string>
+
+    <string name="tab_live">📺 TV</string>
+    <string name="tab_replay">🔄 Replay</string>
+    <string name="tab_vod">🎬 Films</string>
+    <string name="tab_series">🍿 Séries</string>
+    <string name="tab_favs">⭐ Favoris</string>
+    <string name="tab_search">🔍 Chercher</string>
+
+    <string name="section_live">📺 DIRECT TV</string>
+    <string name="section_replay">🔄 REPLAY / RATTRAPAGE</string>
+    <string name="section_vod">🎬 FILMS VOD</string>
+    <string name="section_series">🍿 SÉRIES TV</string>
+    <string name="section_favs">⭐ FAVORIS</string>
+    <string name="section_search">🔍 RECHERCHE GLOBALE</string>
+
+    <string name="header_bouquets_tv">BOUQUETS TV</string>
+    <string name="header_bouquets_replay">BOUQUETS REPLAY</string>
+    <string name="header_bouquets_vod">CATÉGORIES FILMS</string>
+    <string name="header_bouquets_series">CATÉGORIES SÉRIES</string>
+    <string name="header_bouquets_favs">SECTIONS FAVORIS</string>
+
+    <string name="header_channels_tv">CHAÎNES &amp; PROGRAMMES</string>
+    <string name="header_channels_replay">CHAÎNES AVEC REPLAY</string>
+    <string name="header_channels_vod">CATALOGUE FILMS</string>
+    <string name="header_channels_series">CATALOGUE SÉRIES</string>
+    <string name="header_channels_favs">VOS FAVORIS</string>
+
+    <string name="btn_header_update">🔄 MàJ</string>
+    <string name="btn_header_cloud">☁️ Rapatrier</string>
+    <string name="btn_header_sync">🔄 Synchroniser</string>
+    <string name="btn_header_settings">⚙️ Paramètres</string>
+    <string name="btn_header_offers">📡 Offres</string>
+    <string name="btn_watch">▶ Regarder</string>
+    <string name="btn_vod_back">◄ Bouquets</string>
+    <string name="btn_clear_label">✖ Effacer</string>
+    <string name="btn_close">Fermer</string>
+
+    <string name="status_ready">✅ Prêt</string>
+    <string name="header_bouquets">BOUQUETS</string>
+    <string name="select_channel_placeholder">Sélectionnez une chaîne</string>
+    <string name="hero_epg_guide_title">Guide des programmes TV</string>
+    <string name="hero_epg_guide_desc">Naviguez sur la timeline pour explorer les programmes en direct, passés (Replay) et futurs.</string>
+    <string name="hero_live_badge">🔴 EN DIRECT</string>
+
+    <!-- Recherche -->
+    <string name="search_hint">🔍 Filtrer...</string>
+    <string name="search_mobile_hint">🔍 Rechercher une chaîne ou bouquet...</string>
+    <string name="search_global_hint">🔍 Rechercher chaînes, films, séries, acteurs...</string>
+    <string name="search_empty_prompt">Saisissez un texte pour rechercher dans tous les catalogues.</string>
+    <string name="search_filter_all">Tout</string>
+    <string name="search_filter_live">📺 Direct TV</string>
+    <string name="search_filter_vod">🎬 Films VOD</string>
+    <string name="search_filter_series">🍿 Séries TV</string>
+
+    <!-- Lecteur vidéo & Replay -->
+    <string name="badge_live">DIRECT TV</string>
+    <string name="badge_replay">REPLAY TV</string>
+    <string name="badge_vod">VOD</string>
+    <string name="badge_series">SÉRIE</string>
+    <string name="player_prev_channel">⏮ Chaîne -</string>
+    <string name="player_next_channel">⏭ Chaîne +</string>
+    <string name="player_rewind_10s">⏪ -10s</string>
+    <string name="player_forward_10s">⏩ +10s</string>
+    <string name="player_btn_audio">🔊  Piste Audio</string>
+    <string name="player_btn_subtitles">💬  Sous-titres</string>
+    <string name="player_btn_aspect">📐  Format</string>
+    <string name="player_btn_rotate">🔄  Rotation</string>
+    <string name="player_btn_next_episode">⏭  Épisode Suivant</string>
+
+    <string name="replay_short_label">Replay</string>
+    <string name="replay_loading">Chargement des programmes en Replay...</string>
+    <string name="replay_empty">Aucun programme en Replay disponible pour cette chaîne.</string>
+    <string name="replay_only_xtream">Le Replay est disponible uniquement sur les offres Xtream compatibles.</string>
+    <string name="replay_select_prompt">Sélectionnez une émission passée pour lancer le replay :</string>
+    <string name="replay_sort_newest">⇅ Plus récents</string>
+    <string name="replay_sort_oldest">⇅ Plus anciens</string>
+    <string name="replay_ended">Fin du replay</string>
+    <string name="replay_connecting">Connexion au replay (%1$d/%2$d)...</string>
+    <string name="replay_reconnecting">Reprise de la lecture...</string>
+    <string name="replay_reconnecting_retry">Reconnexion en cours... (%1$d/4)</string>
+
+    <!-- Paramètres & Langue -->
+    <string name="settings_lang_title">🌐 Langue de l\'application</string>
+    <string name="settings_lang_dialog_title">🌐 LANGUE DE L\'INTERFACE</string>
+    <string name="settings_lang_subtitle">Choisissez la langue des menus et du lecteur (Automatique, Français, English)</string>
+    <string name="lang_auto">Automatique (Système)</string>
+    <string name="lang_fr">Français</string>
+    <string name="lang_en">English</string>
+    <string name="lang_applied_toast">Langue appliquée : %1$s</string>
+
     <!-- Accessibilité / TalkBack -->
     <string name="desc_movie_poster">Affiche du film</string>
     <string name="desc_series_cover">Jaquette de la série</string>
@@ -12,4 +111,24 @@
     <string name="desc_vod_poster">Jaquette du programme</string>
     <string name="desc_live_channel_logo">Logo de la chaîne sélectionnée</string>
     <string name="desc_vod_hero_poster">Affiche du programme sélectionné</string>
+    <string name="desc_btn_fav">Ajouter ou retirer des favoris</string>
+    <string name="desc_btn_replay">Ouvrir le Replay de cette chaîne</string>
+    <string name="desc_btn_watch">Regarder en plein écran</string>
+    <string name="desc_btn_update">Vérifier les mises à jour</string>
+    <string name="desc_btn_cloud">Rapatrier depuis le Cloud</string>
+    <string name="desc_btn_sync">Synchroniser les playlists</string>
+    <string name="desc_btn_settings">Ouvrir les paramètres</string>
+    <string name="desc_btn_offers">Gérer les offres IPTV</string>
+    <string name="desc_btn_vod_back">Retour aux bouquets</string>
+    <string name="desc_btn_vod_search">Rechercher un film ou une série</string>
+    <string name="desc_btn_backspace">Effacer un caractère</string>
+    <string name="desc_btn_clear_search">Vider la recherche</string>
+    <string name="desc_btn_play_pause">Lecture ou pause</string>
+    <string name="desc_btn_rewind">Chaîne précédente ou retour de 10 secondes</string>
+    <string name="desc_btn_forward">Chaîne suivante ou avance de 10 secondes</string>
+    <string name="desc_seekbar">Barre de progression de la lecture</string>
+    <string name="desc_btn_rotate">Pivoter l\'écran</string>
+    <string name="desc_btn_audio">Choisir la piste audio</string>
+    <string name="desc_btn_subtitles">Choisir les sous-titres</string>
+    <string name="desc_btn_aspect">Changer le format d\'image</string>
 </resources>

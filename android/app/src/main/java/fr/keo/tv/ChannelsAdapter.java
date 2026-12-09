@@ -409,8 +409,11 @@ import java.util.concurrent.ConcurrentHashMap;
                                 // Current or future program -> deactivate timeline and launch live channel!
                                 holder.deactivateTimeline();
                                 host.selectChannel(item);
-                                host.launchPlayerFullscreen();
+                                host.launchPlayerFullscreenLive();
                             }
+                        } else if ("replay".equals(host.currentType)) {
+                            host.selectChannel(item);
+                            host.showCatchupDialog(item);
                         } else {
                             host.selectChannel(item);
                             host.launchPlayerFullscreen();
@@ -687,7 +690,7 @@ import java.util.concurrent.ConcurrentHashMap;
                     XtreamClient.EpgProgram p = cachedPrograms.get(i);
                     View slot = inflater.inflate(R.layout.item_epg_slot, layoutEpgSlots, false);
                     slot.setFocusable(false);
-                    slot.setClickable(false);
+                    slot.setClickable(true);
 
                     TextView tvTime = slot.findViewById(R.id.tv_slot_time);
                     TextView tvTitle = slot.findViewById(R.id.tv_slot_title);
@@ -728,6 +731,28 @@ import java.util.concurrent.ConcurrentHashMap;
                         tvBadge.setVisibility(View.GONE);
                         pb.setVisibility(View.GONE);
                     }
+
+                    final XtreamClient.EpgProgram clickedProg = p;
+                    final KeoDatabase.ChannelItem clickedCh = ch;
+                    final boolean clickedPast = isPast;
+                    final boolean clickedCurrent = isCurrent;
+                    final boolean clickedHasReplay = hasReplay;
+                    slot.setOnClickListener(v -> {
+                        if (clickedCh == null) return;
+                        host.selectChannel(clickedCh);
+                        if (clickedPast && clickedHasReplay) {
+                            KeoDatabase.PlaylistItem pl = host.db.getPlaylistForChannel(clickedCh);
+                            if (pl != null && "xtream".equalsIgnoreCase(pl.type)) {
+                                host.playCatchupStream(clickedCh, clickedProg, pl);
+                            } else {
+                                Toast.makeText(host, "Replay disponible uniquement sur les offres Xtream compatibles", Toast.LENGTH_SHORT).show();
+                            }
+                        } else if (clickedCurrent) {
+                            host.launchPlayerFullscreenLive();
+                        } else {
+                            host.showProgramDetailDialog(clickedCh, clickedProg);
+                        }
+                    });
 
                     layoutEpgSlots.addView(slot);
                     slotViews.add(slot);

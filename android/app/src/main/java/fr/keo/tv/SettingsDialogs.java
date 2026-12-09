@@ -219,6 +219,17 @@ final class SettingsDialogs {
                         showFontSizeDialog(idxFontSize);
                     }));
 
+            // Langue de l'interface (FR / EN / Auto)
+            final int idxLanguage = listContainer.getChildCount();
+            final String curLang = AppLocale.getSavedLanguage(host);
+            listContainer.addView(createSettingsCard("🌐",
+                    host.getString(R.string.settings_lang_title) + " : " + getLanguageLabel(curLang),
+                    host.getString(R.string.settings_lang_subtitle), v -> {
+                        openingSubDialog[0] = true;
+                        dialog.dismiss();
+                        showLanguageDialog(idxLanguage);
+                    }));
+
             // 2. Favoris en tête des bouquets
             final int idxFavs = listContainer.getChildCount();
             final boolean showFavs = prefs.getBoolean("pref_show_favorites_category", true);
@@ -566,6 +577,142 @@ final class SettingsDialogs {
             listContainer.post(() -> {
                 if (initialIdx >= 0 && initialIdx < listContainer.getChildCount()) {
                     listContainer.getChildAt(initialIdx).requestFocus();
+                }
+            });
+        });
+
+        dialog.show();
+    }
+
+    private String getLanguageLabel(String lang) {
+        String norm = AppLocale.normalizeLang(lang);
+        if ("fr".equals(norm)) return host.getString(R.string.lang_fr);
+        if ("en".equals(norm)) return host.getString(R.string.lang_en);
+        return host.getString(R.string.lang_auto);
+    }
+
+    private void showLanguageDialog(final int returnToSettingsIndex) {
+        if (host.isFinishing() || host.isDestroyed()) return;
+
+        final SharedPreferences prefs = host.getSharedPreferences(AppLocale.PREFS_NAME, Context.MODE_PRIVATE);
+        final String currentLang = AppLocale.getSavedLanguage(host);
+        final String[] codes = new String[]{"auto", "fr", "en"};
+        final String[] titles = new String[]{
+                host.getString(R.string.lang_auto),
+                host.getString(R.string.lang_fr),
+                host.getString(R.string.lang_en)
+        };
+        final String[] subtitles = new String[]{
+                "Suit la langue configurée sur votre appareil Android / Follow system language",
+                "Interface complète en français",
+                "Full English interface"
+        };
+
+        final boolean[] applyingLang = new boolean[]{false};
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(host);
+        LinearLayout root = new LinearLayout(host);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(host.dpToPx(22), host.dpToPx(18), host.dpToPx(22), host.dpToPx(18));
+        root.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
+
+        GradientDrawable rootBg = new GradientDrawable();
+        rootBg.setColor(0xFF0F172A);
+        rootBg.setCornerRadius(host.dpToPx(16));
+        rootBg.setStroke(host.dpToPx(1), 0xFF334155);
+        root.setBackground(rootBg);
+
+        TextView tvTitle = new TextView(host);
+        tvTitle.setText(host.getString(R.string.settings_lang_dialog_title));
+        tvTitle.setTextSize(16.5f);
+        tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        tvTitle.setTextColor(Color.WHITE);
+        root.addView(tvTitle);
+
+        TextView tvSub = new TextView(host);
+        tvSub.setText(host.getString(R.string.settings_lang_subtitle));
+        tvSub.setTextSize(12f);
+        tvSub.setTextColor(0xFF94A3B8);
+        tvSub.setPadding(0, host.dpToPx(4), 0, host.dpToPx(12));
+        root.addView(tvSub);
+
+        LinearLayout listContainer = new LinearLayout(host);
+        listContainer.setOrientation(LinearLayout.VERTICAL);
+
+        final AlertDialog dialog = builder.setView(root).create();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        }
+
+        int focusIdx = 0;
+        for (int i = 0; i < codes.length; i++) {
+            final String code = codes[i];
+            final boolean isSelected = code.equals(currentLang);
+            if (isSelected) focusIdx = i;
+            String label = isSelected ? "✅ " + titles[i] : titles[i];
+            View card = createSettingsCard("🌐", label, subtitles[i], v -> {
+                if (code.equals(currentLang)) {
+                    dialog.dismiss();
+                    return;
+                }
+                applyingLang[0] = true;
+                prefs.edit().putString(AppLocale.PREF_APP_LANG, code).apply();
+                host.pushAccountsToCloud(false);
+                Toast.makeText(host, host.getString(R.string.lang_applied_toast, getLanguageLabel(code)), Toast.LENGTH_SHORT).show();
+                if (host.preSettingsSnapshot != null) {
+                    host.restoredCategoryId = host.preSettingsSnapshot.categoryId;
+                    host.restoredChannelId = host.preSettingsSnapshot.channelId;
+                    host.lastValidFocusZone = host.preSettingsSnapshot.focusZone;
+                }
+                host.preSettingsSnapshot = null;
+                dialog.dismiss();
+                host.recreate();
+            });
+            listContainer.addView(card);
+        }
+
+        root.addView(listContainer);
+
+        TextView btnClose = new TextView(host);
+        btnClose.setText(host.getString(R.string.btn_close));
+        btnClose.setTextSize(13f);
+        btnClose.setTypeface(Typeface.DEFAULT_BOLD);
+        btnClose.setTextColor(0xFF94A3B8);
+        btnClose.setGravity(Gravity.CENTER);
+        btnClose.setPadding(host.dpToPx(16), host.dpToPx(10), host.dpToPx(16), host.dpToPx(10));
+        btnClose.setFocusable(true);
+        GradientDrawable closeBg = new GradientDrawable();
+        closeBg.setColor(0xFF1E293B);
+        closeBg.setCornerRadius(host.dpToPx(8));
+        btnClose.setBackground(closeBg);
+        btnClose.setOnClickListener(v -> dialog.dismiss());
+        btnClose.setOnFocusChangeListener((v, hasFocus) -> {
+            GradientDrawable d = (GradientDrawable) btnClose.getBackground();
+            if (hasFocus) {
+                d.setColor(0xFF334155);
+                d.setStroke(host.dpToPx(2), Color.WHITE);
+                btnClose.setTextColor(Color.WHITE);
+            } else {
+                d.setColor(0xFF1E293B);
+                d.setStroke(0, Color.TRANSPARENT);
+                btnClose.setTextColor(0xFF94A3B8);
+            }
+        });
+        LinearLayout.LayoutParams closeLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        closeLp.topMargin = host.dpToPx(10);
+        root.addView(btnClose, closeLp);
+
+        dialog.setOnDismissListener(d -> {
+            if (!applyingLang[0] && returnToSettingsIndex >= 0) {
+                host.showSettingsDialog(returnToSettingsIndex);
+            }
+        });
+
+        final int initialFocusIdx = focusIdx;
+        dialog.setOnShowListener(d -> {
+            listContainer.post(() -> {
+                if (initialFocusIdx >= 0 && initialFocusIdx < listContainer.getChildCount()) {
+                    listContainer.getChildAt(initialFocusIdx).requestFocus();
                 }
             });
         });

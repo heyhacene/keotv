@@ -252,6 +252,9 @@ final class CloudSyncController {
                     ke.putFloat("pref_font_scale", fs);
                 }
             }
+            if (setObj.has("app_lang") && !setObj.get("app_lang").isJsonNull()) {
+                ke.putString(AppLocale.PREF_APP_LANG, AppLocale.normalizeLang(setObj.get("app_lang").getAsString()));
+            }
             if (setObj.has("show_favorites_category") && !setObj.get("show_favorites_category").isJsonNull()) {
                 ke.putBoolean("pref_show_favorites_category", setObj.get("show_favorites_category").getAsBoolean());
             }
@@ -270,6 +273,7 @@ final class CloudSyncController {
         settingsObj.addProperty("osd_timeout_sec", playerPrefs.getString("osd_timeout_sec", "5000"));
         settingsObj.addProperty("epg_position", playerPrefs.getString("epg_position", "bottom"));
         settingsObj.addProperty("font_scale", prefs.getFloat("pref_font_scale", 1.0f));
+        settingsObj.addProperty("app_lang", AppLocale.getSavedLanguage(host));
         settingsObj.addProperty("show_favorites_category", prefs.getBoolean("pref_show_favorites_category", true));
         settingsObj.addProperty("show_for_you", prefs.getBoolean("pref_show_for_you", true));
         return settingsObj;

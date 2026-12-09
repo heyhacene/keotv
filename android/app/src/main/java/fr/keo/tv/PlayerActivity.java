@@ -35,6 +35,8 @@ import android.widget.Toast;
 
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
@@ -104,6 +106,7 @@ public class PlayerActivity extends AppCompatActivity {
     public static String pendingUserAgent = "IPTVSmartersPro/3.1.5 (Linux; Android 12)";
     public static boolean pendingIsLive = true;
     public static String pendingSeriesId = null;
+    public static String pendingPlaylistId = null;
     public static String pendingPreferredAudio = null;
     public static String pendingPreferredSubtitle = null;
     public static long pendingStartPositionMs = 0L;
@@ -167,6 +170,7 @@ public class PlayerActivity extends AppCompatActivity {
     private final Set<Integer> triedTsFallback = new HashSet<>();
     private boolean isLive = true;
     private boolean isReplayCascade = false;
+    private String currentPlaylistId = null;
     private boolean replayPlaybackEstablished = false;
     private long lastGoodReplayPos = 0L;
     private int replayMidStreamRetries = 0;
@@ -174,13 +178,14 @@ public class PlayerActivity extends AppCompatActivity {
 
     public static String getReplayUrlType(String url) {
         if (url == null) return "unknown";
-        if (url.contains("/streaming/timeshift.php")) return "streaming_php";
-        if (url.contains("/timeshift.php")) return "root_php";
-        if (url.contains(".m3u8?utc=")) return "flussonic";
-        if (url.matches(".*/timeshift/.*/\\d{9,11}/.*\\.m3u8.*")) return "epoch_m3u8";
-        if (url.matches(".*/timeshift/.*/\\d{9,11}/.*\\.ts.*")) return "epoch_ts";
-        if (url.contains(".m3u8")) return "timeshift_m3u8";
-        if (url.contains("-") && !url.contains(":")) return "timeshift_ts_dash";
+        String pathOnly = url.replaceFirst("^https?://[^/]+", "");
+        if (pathOnly.contains("/streaming/timeshift.php")) return "streaming_php";
+        if (pathOnly.contains("/timeshift.php")) return "root_php";
+        if (pathOnly.contains("?utc=") || pathOnly.contains("&utc=")) return "flussonic";
+        if (pathOnly.matches(".*/timeshift/.*/\\d{9,11}/.*\\.m3u8.*")) return "epoch_m3u8";
+        if (pathOnly.matches(".*/timeshift/.*/\\d{9,11}/.*\\.ts.*")) return "epoch_ts";
+        if (pathOnly.contains(".m3u8")) return "timeshift_m3u8";
+        if (pathOnly.matches(".*/timeshift/.*/\\d{4}-\\d{2}-\\d{2}-\\d{2}-\\d{2}/.*")) return "timeshift_ts_dash";
         return "timeshift_ts";
     }
 
@@ -398,17 +403,7 @@ public class PlayerActivity extends AppCompatActivity {
 
     @Override
     protected void attachBaseContext(Context newBase) {
-        try {
-            SharedPreferences prefs = newBase.getSharedPreferences("keotv_prefs", Context.MODE_PRIVATE);
-            float scale = prefs.getFloat("pref_font_scale", 1.0f);
-            if (scale >= 0.7f && scale <= 1.6f && Math.abs(scale - 1.0f) > 0.01f) {
-                Configuration config = new Configuration(newBase.getResources().getConfiguration());
-                config.fontScale = scale;
-                super.attachBaseContext(newBase.createConfigurationContext(config));
-                return;
-            }
-        } catch (Exception ignored) {}
-        super.attachBaseContext(newBase);
+        super.attachBaseContext(AppLocale.wrapContext(newBase));
     }
 
     @Override
@@ -427,6 +422,7 @@ public class PlayerActivity extends AppCompatActivity {
         hideSystemUi();
         isLive = pendingIsLive;
         singleStreamMode = pendingSingleStreamMode;
+        currentPlaylistId = pendingPlaylistId;
 
         // Auto orientation: Landscape on TV, Sensor-based on Mobile/Tablet
         UiModeManager uiModeManager = (UiModeManager) getSystemService(UI_MODE_SERVICE);
@@ -459,7 +455,7 @@ public class PlayerActivity extends AppCompatActivity {
 
         // Badge indicator
         badgeView = new TextView(this);
-        badgeView.setText(isLive ? "DIRECT TV" : (pendingSeriesId != null && !pendingSeriesId.isEmpty() ? "SÉRIE" : "VOD"));
+        badgeView.setText(getString(isLive ? R.string.badge_live : (pendingSeriesId != null && !pendingSeriesId.isEmpty() ? R.string.badge_series : R.string.badge_vod)));
         badgeView.setTextColor(Color.parseColor("#38BDF8"));
         badgeView.setTextSize(11f);
         badgeView.setTypeface(Typeface.DEFAULT_BOLD);
@@ -732,7 +728,8 @@ public class PlayerActivity extends AppCompatActivity {
 
         // Center Rewind button
         btnCenterRew = new TextView(this);
-        btnCenterRew.setText(isLive ? "⏮ Chaîne -" : "⏪ -10s");
+        btnCenterRew.setText(getString(isLive ? R.string.player_prev_channel : R.string.player_rewind_10s));
+        btnCenterRew.setContentDescription(getString(R.string.desc_btn_rewind));
         btnCenterRew.setTextColor(Color.WHITE);
         btnCenterRew.setTextSize(13f);
         btnCenterRew.setTypeface(Typeface.DEFAULT_BOLD);
@@ -772,6 +769,7 @@ public class PlayerActivity extends AppCompatActivity {
         // Center Play / Pause button (large prominent circle)
         btnCenterPlayPause = new TextView(this);
         btnCenterPlayPause.setText(player != null && player.isPlaying() ? "⏸" : "▶");
+        btnCenterPlayPause.setContentDescription(getString(R.string.desc_btn_play_pause));
         btnCenterPlayPause.setTextColor(Color.WHITE);
         btnCenterPlayPause.setTextSize(28f);
         btnCenterPlayPause.setTypeface(Typeface.DEFAULT_BOLD);
@@ -807,7 +805,8 @@ public class PlayerActivity extends AppCompatActivity {
 
         // Center Forward button
         btnCenterFwd = new TextView(this);
-        btnCenterFwd.setText(isLive ? "⏭ Chaîne +" : "⏩ +10s");
+        btnCenterFwd.setText(getString(isLive ? R.string.player_next_channel : R.string.player_forward_10s));
+        btnCenterFwd.setContentDescription(getString(R.string.desc_btn_forward));
         btnCenterFwd.setTextColor(Color.WHITE);
         btnCenterFwd.setTextSize(13f);
         btnCenterFwd.setTypeface(Typeface.DEFAULT_BOLD);
@@ -909,6 +908,7 @@ public class PlayerActivity extends AppCompatActivity {
             timeScrubberLayout.addView(tvCurrentTime);
 
             timeSeekBar = new SeekBar(this);
+            timeSeekBar.setContentDescription(getString(R.string.desc_seekbar));
             timeSeekBar.setFocusable(true);
             timeSeekBar.setFocusableInTouchMode(true);
             timeSeekBar.setPadding(dp(14), 0, dp(14), 0);
@@ -1035,7 +1035,8 @@ public class PlayerActivity extends AppCompatActivity {
         bottomOptions.setGravity(Gravity.CENTER);
         bottomOptions.setPadding(dp(8), dp(4), dp(8), dp(4));
 
-        btnAudioTrack = createOsdButton("🔊  Piste Audio", v -> showAudioTrackDialog());
+        btnAudioTrack = createOsdButton(getString(R.string.player_btn_audio), v -> showAudioTrackDialog());
+        btnAudioTrack.setContentDescription(getString(R.string.desc_btn_audio));
         btnAudioTrack.setOnKeyListener((v, keyCode, event) -> {
             if (event.getAction() == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_DPAD_UP) {
                 if (!isLive && timeSeekBar != null) {
@@ -1050,7 +1051,8 @@ public class PlayerActivity extends AppCompatActivity {
         });
         bottomOptions.addView(btnAudioTrack);
 
-        btnSubtitles = createOsdButton("💬  Sous-titres", v -> showSubtitlesDialog());
+        btnSubtitles = createOsdButton(getString(R.string.player_btn_subtitles), v -> showSubtitlesDialog());
+        btnSubtitles.setContentDescription(getString(R.string.desc_btn_subtitles));
         LinearLayout.LayoutParams subParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         subParams.setMarginStart(dp(12));
@@ -1069,7 +1071,8 @@ public class PlayerActivity extends AppCompatActivity {
         });
         bottomOptions.addView(btnSubtitles);
 
-        btnAspectRatio = createOsdButton("📐  Format", v -> toggleAspectRatio());
+        btnAspectRatio = createOsdButton(getString(R.string.player_btn_aspect), v -> toggleAspectRatio());
+        btnAspectRatio.setContentDescription(getString(R.string.desc_btn_aspect));
         LinearLayout.LayoutParams aspParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         aspParams.setMarginStart(dp(12));
@@ -1089,7 +1092,7 @@ public class PlayerActivity extends AppCompatActivity {
         bottomOptions.addView(btnAspectRatio);
 
         if (!isLive && pendingSeriesId != null && !pendingSeriesId.isEmpty()) {
-            btnNextEpisode = createOsdButton("⏭  Épisode Suivant", v -> launchNextEpisode());
+            btnNextEpisode = createOsdButton(getString(R.string.player_btn_next_episode), v -> launchNextEpisode());
             LinearLayout.LayoutParams neParams = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             neParams.setMarginStart(dp(12));
@@ -1098,7 +1101,8 @@ public class PlayerActivity extends AppCompatActivity {
         }
 
         if (!isTv) {
-            btnRotate = createOsdButton("🔄  Rotation", v -> toggleScreenOrientation());
+            btnRotate = createOsdButton(getString(R.string.player_btn_rotate), v -> toggleScreenOrientation());
+            btnRotate.setContentDescription(getString(R.string.desc_btn_rotate));
             LinearLayout.LayoutParams rotParams = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             rotParams.setMarginStart(dp(12));
@@ -1113,6 +1117,18 @@ public class PlayerActivity extends AppCompatActivity {
         FrameLayout.LayoutParams bottomParams = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
         root.addView(bottomControlsContainer, bottomParams);
+
+        ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
+            Insets sys = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+            if (osdContainer != null) {
+                osdContainer.setPadding(dp(24) + sys.left, dp(16) + sys.top, dp(24) + sys.right, dp(16));
+            }
+            if (bottomControlsContainer != null) {
+                bottomControlsContainer.setPadding(dp(24) + sys.left, dp(12), dp(24) + sys.right, dp(18) + sys.bottom);
+            }
+            return insets;
+        });
+        ViewCompat.requestApplyInsets(root);
 
         // Center Zap Feedback Pill
         zapFeedbackCard = new LinearLayout(this);
@@ -1241,7 +1257,7 @@ public class PlayerActivity extends AppCompatActivity {
             replayMidStreamRetries = 0;
             replayPrematureEndRetries = 0;
             if (badgeView != null) {
-                badgeView.setText("REPLAY TV");
+                badgeView.setText(getString(R.string.badge_replay));
             }
         }
 
@@ -1269,7 +1285,7 @@ public class PlayerActivity extends AppCompatActivity {
                 .setTsExtractorMode(TsExtractor.MODE_SINGLE_PMT);
 
         DefaultMediaSourceFactory mediaSourceFactory = new DefaultMediaSourceFactory(httpFactory, extractorsFactory)
-                .setLoadErrorHandlingPolicy(new DefaultLoadErrorHandlingPolicy(3));
+                .setLoadErrorHandlingPolicy(new DefaultLoadErrorHandlingPolicy(isReplayCascade ? 0 : 3));
 
         player = new ExoPlayer.Builder(this)
                 .setLoadControl(loadControl)
@@ -1359,7 +1375,7 @@ public class PlayerActivity extends AppCompatActivity {
                 if (skipIntroBtn != null) skipIntroBtn.setVisibility(View.GONE);
 
                 if (badgeView != null && !isLive && !isReplayCascade) {
-                    badgeView.setText(pendingSeriesId != null && !pendingSeriesId.isEmpty() ? "SÉRIE" : "VOD");
+                    badgeView.setText(getString(pendingSeriesId != null && !pendingSeriesId.isEmpty() ? R.string.badge_series : R.string.badge_vod));
                 }
 
                 // When auto-advancing or switching to another episode in a series, check if it has a saved resume position
@@ -1411,10 +1427,12 @@ public class PlayerActivity extends AppCompatActivity {
                         if (curIdx >= 0 && curIdx < pendingUrls.size()) {
                             String winUrl = pendingUrls.get(curIdx);
                             String winType = getReplayUrlType(winUrl);
-                            getSharedPreferences("keotv_player", Context.MODE_PRIVATE)
-                                    .edit()
-                                    .putString("working_replay_type", winType)
-                                    .apply();
+                            SharedPreferences.Editor re = getSharedPreferences("keotv_player", Context.MODE_PRIVATE).edit();
+                            re.putString("working_replay_type", winType);
+                            if (currentPlaylistId != null && !currentPlaylistId.isEmpty()) {
+                                re.putString("working_replay_type_" + currentPlaylistId, winType);
+                            }
+                            re.apply();
                         }
                     }
                 } else if (playbackState == Player.STATE_ENDED) {
@@ -1422,18 +1440,29 @@ public class PlayerActivity extends AppCompatActivity {
                     if (isReplayCascade) {
                         long pos = player != null ? player.getCurrentPosition() : 0L;
                         long dur = player != null ? player.getDuration() : 0L;
+                        int curIdx = player != null ? player.getCurrentMediaItemIndex() : 0;
+                        // Empty 0-byte HTTP 200 response on initial candidate URL: advance to next format immediately
+                        if ((!replayPlaybackEstablished || pos < 3000L) && player != null && curIdx < player.getMediaItemCount() - 1) {
+                            replayPlaybackEstablished = false;
+                            lastGoodReplayPos = 0L;
+                            replayMidStreamRetries = 0;
+                            showZapFeedback(getString(R.string.replay_short_label), getString(R.string.replay_connecting, curIdx + 2, player.getMediaItemCount()));
+                            player.seekToDefaultPosition(curIdx + 1);
+                            player.prepare();
+                            player.play();
+                            return;
+                        }
                         // If playback ended prematurely far before the end of the program (e.g. server closed socket mid-stream)
-                        if (dur > 60000L && pos > 0 && pos < (dur - 45000L) && replayPrematureEndRetries < 4) {
+                        if (dur > 60000L && pos >= 3000L && pos < (dur - 45000L) && replayPrematureEndRetries < 4) {
                             replayPrematureEndRetries++;
-                            showZapFeedback("Replay", "Reprise de la lecture...");
+                            showZapFeedback(getString(R.string.replay_short_label), getString(R.string.replay_reconnecting));
                             long resumePos = Math.max(0L, pos - 2000L);
-                            int curIdx = player != null ? player.getCurrentMediaItemIndex() : 0;
                             player.seekTo(curIdx, resumePos);
                             player.prepare();
                             player.play();
                             return;
                         }
-                        showZapFeedback("Replay", "Fin du replay");
+                        showZapFeedback(getString(R.string.replay_short_label), getString(R.string.replay_ended));
                         return;
                     }
                     // Mark current item as completed (100%)
@@ -1868,7 +1897,7 @@ public class PlayerActivity extends AppCompatActivity {
                 builder.setMimeType(MimeTypes.APPLICATION_M3U8);
             } else if (lower.contains(".mpd")) {
                 builder.setMimeType(MimeTypes.APPLICATION_MPD);
-            } else if (lower.endsWith(".ts") || lower.contains(".ts?")) {
+            } else if (!isReplayCascade && (lower.endsWith(".ts") || lower.contains(".ts?"))) {
                 builder.setMimeType(MimeTypes.VIDEO_MP2T);
             }
             // Do not force VIDEO_MP2T on timeshift.php or extensionless endpoints
@@ -2185,7 +2214,7 @@ public class PlayerActivity extends AppCompatActivity {
             if (replayPlaybackEstablished && lastGoodReplayPos > 3000L) {
                 if (replayMidStreamRetries < 4) {
                     replayMidStreamRetries++;
-                    showZapFeedback("Replay", "Reconnexion en cours... (" + replayMidStreamRetries + "/4)");
+                    showZapFeedback(getString(R.string.replay_short_label), getString(R.string.replay_reconnecting_retry, replayMidStreamRetries));
                     long resumePos = Math.max(0L, lastGoodReplayPos - 2000L);
                     player.seekTo(index, resumePos);
                     player.prepare();
@@ -2199,7 +2228,7 @@ public class PlayerActivity extends AppCompatActivity {
                 replayPlaybackEstablished = false;
                 lastGoodReplayPos = 0L;
                 replayMidStreamRetries = 0;
-                showZapFeedback("Replay", "Connexion au replay (" + (index + 2) + "/" + player.getMediaItemCount() + ")...");
+                showZapFeedback(getString(R.string.replay_short_label), getString(R.string.replay_connecting, index + 2, player.getMediaItemCount()));
                 player.seekToDefaultPosition(index + 1);
                 player.prepare();
                 player.play();

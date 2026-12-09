@@ -38,6 +38,9 @@ import android.widget.Toast;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -248,17 +251,7 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void attachBaseContext(Context newBase) {
-        try {
-            SharedPreferences prefs = newBase.getSharedPreferences("keotv_prefs", Context.MODE_PRIVATE);
-            float scale = prefs.getFloat("pref_font_scale", 1.0f);
-            if (scale >= 0.7f && scale <= 1.6f && Math.abs(scale - 1.0f) > 0.01f) {
-                Configuration config = new Configuration(newBase.getResources().getConfiguration());
-                config.fontScale = scale;
-                super.attachBaseContext(newBase.createConfigurationContext(config));
-                return;
-            }
-        } catch (Exception ignored) { Log.w(TAG, "Non-fatal error caught", ignored); }
-        super.attachBaseContext(newBase);
+        super.attachBaseContext(AppLocale.wrapContext(newBase));
     }
 
     @Override
@@ -292,6 +285,15 @@ public class MainActivity extends AppCompatActivity {
 
         try {
             setContentView(R.layout.activity_main);
+            View rootMain = findViewById(R.id.root_main);
+            if (rootMain != null) {
+                ViewCompat.setOnApplyWindowInsetsListener(rootMain, (v, insets) -> {
+                    Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+                    v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+                    return insets;
+                });
+                ViewCompat.requestApplyInsets(rootMain);
+            }
             db = KeoDatabase.getInstance(this);
 
             initViews();
@@ -958,7 +960,7 @@ public class MainActivity extends AppCompatActivity {
             exitVodBouquetGrid();
             if (panelSearch != null) panelSearch.setVisibility(View.VISIBLE);
             if (layoutContentSplit != null) layoutContentSplit.setVisibility(View.GONE);
-            if (tvSectionTitle != null) tvSectionTitle.setText("🔍 RECHERCHE GLOBALE");
+            if (tvSectionTitle != null) tvSectionTitle.setText(getString(R.string.section_search));
             updateSearchFilterTabs();
             if (etGlobalSearch != null) {
                 etGlobalSearch.requestFocus();
@@ -1011,25 +1013,25 @@ public class MainActivity extends AppCompatActivity {
         }
 
         if ("replay".equals(section)) {
-            if (tvSectionTitle != null) tvSectionTitle.setText("🔄 REPLAY / RATTRAPAGE");
-            if (tvBouquetsHeader != null) tvBouquetsHeader.setText("BOUQUETS REPLAY");
-            if (tvChannelsHeader != null) tvChannelsHeader.setText("CHAÎNES AVEC REPLAY");
+            if (tvSectionTitle != null) tvSectionTitle.setText(getString(R.string.section_replay));
+            if (tvBouquetsHeader != null) tvBouquetsHeader.setText(getString(R.string.header_bouquets_replay));
+            if (tvChannelsHeader != null) tvChannelsHeader.setText(getString(R.string.header_channels_replay));
         } else if ("vod".equals(section)) {
-            if (tvSectionTitle != null) tvSectionTitle.setText("🎬 FILMS VOD");
-            if (tvBouquetsHeader != null) tvBouquetsHeader.setText("CATÉGORIES FILMS");
-            if (tvChannelsHeader != null) tvChannelsHeader.setText("CATALOGUE FILMS");
+            if (tvSectionTitle != null) tvSectionTitle.setText(getString(R.string.section_vod));
+            if (tvBouquetsHeader != null) tvBouquetsHeader.setText(getString(R.string.header_bouquets_vod));
+            if (tvChannelsHeader != null) tvChannelsHeader.setText(getString(R.string.header_channels_vod));
         } else if ("series".equals(section)) {
-            if (tvSectionTitle != null) tvSectionTitle.setText("🍿 SÉRIES TV");
-            if (tvBouquetsHeader != null) tvBouquetsHeader.setText("CATÉGORIES SÉRIES");
-            if (tvChannelsHeader != null) tvChannelsHeader.setText("CATALOGUE SÉRIES");
+            if (tvSectionTitle != null) tvSectionTitle.setText(getString(R.string.section_series));
+            if (tvBouquetsHeader != null) tvBouquetsHeader.setText(getString(R.string.header_bouquets_series));
+            if (tvChannelsHeader != null) tvChannelsHeader.setText(getString(R.string.header_channels_series));
         } else if ("favs".equals(section)) {
-            if (tvSectionTitle != null) tvSectionTitle.setText("⭐ FAVORIS");
-            if (tvBouquetsHeader != null) tvBouquetsHeader.setText("SECTIONS FAVORIS");
-            if (tvChannelsHeader != null) tvChannelsHeader.setText("VOS FAVORIS");
+            if (tvSectionTitle != null) tvSectionTitle.setText(getString(R.string.section_favs));
+            if (tvBouquetsHeader != null) tvBouquetsHeader.setText(getString(R.string.header_bouquets_favs));
+            if (tvChannelsHeader != null) tvChannelsHeader.setText(getString(R.string.header_channels_favs));
         } else {
-            if (tvSectionTitle != null) tvSectionTitle.setText("📺 DIRECT TV");
-            if (tvBouquetsHeader != null) tvBouquetsHeader.setText("BOUQUETS TV");
-            if (tvChannelsHeader != null) tvChannelsHeader.setText("CHAÎNES & PROGRAMMES");
+            if (tvSectionTitle != null) tvSectionTitle.setText(getString(R.string.section_live));
+            if (tvBouquetsHeader != null) tvBouquetsHeader.setText(getString(R.string.header_bouquets_tv));
+            if (tvChannelsHeader != null) tvChannelsHeader.setText(getString(R.string.header_channels_tv));
         }
 
         loadLocalData();
@@ -2344,6 +2346,19 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
 
+        if ("replay".equals(currentType)) {
+            showCatchupDialog(activeChannel);
+            return;
+        }
+
+        launchPlayerFullscreenLive();
+    }
+
+    void launchPlayerFullscreenLive() {
+        if (activeChannel == null) {
+            Toast.makeText(this, "Sélectionnez d'abord un programme", Toast.LENGTH_SHORT).show();
+            return;
+        }
         if (activeChannel.streamUrl == null || activeChannel.streamUrl.isEmpty()) {
             Toast.makeText(this, "Flux vidéo non disponible pour cette chaîne", Toast.LENGTH_SHORT).show();
             return;
@@ -2375,6 +2390,8 @@ public class MainActivity extends AppCompatActivity {
         PlayerActivity.pendingTitles = titles;
         PlayerActivity.pendingIndex = startIndex;
         PlayerActivity.pendingIsLive = !"vod".equals(activeChannel.streamType);
+        PlayerActivity.pendingSingleStreamMode = false;
+        PlayerActivity.pendingPlaylistId = null;
         PlayerActivity.pendingSeriesId = null;
         PlayerActivity.pendingCurrentProgramTitle = null;
         PlayerActivity.pendingCurrentProgramDesc = null;

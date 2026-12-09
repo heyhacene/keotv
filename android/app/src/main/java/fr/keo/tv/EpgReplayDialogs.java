@@ -154,21 +154,25 @@ final class EpgReplayDialogs {
         final MainActivity.FocusSnapshot snap = host.captureCurrentFocusSnapshot();
         final KeoDatabase.PlaylistItem pl = host.db.getPlaylistForChannel(ch);
         if (pl == null || !"xtream".equalsIgnoreCase(pl.type) || pl.serverUrl == null || pl.serverUrl.isEmpty()) {
-            Toast.makeText(host, "Le Replay est disponible uniquement sur les offres Xtream compatibles.", Toast.LENGTH_SHORT).show();
+            Toast.makeText(host, host.getString(R.string.replay_only_xtream), Toast.LENGTH_SHORT).show();
             return;
         }
 
-        final String streamId = (ch.streamId != null && !ch.streamId.isEmpty())
+        String streamId = (ch.streamId != null && !ch.streamId.isEmpty())
                 ? ch.streamId
-                : ch.id.replaceFirst("^.*xtream_(live|replay)_", "");
+                : (ch.id != null ? ch.id.replaceFirst("^.*xtream_(live|replay)_", "") : "");
+        if ((streamId.isEmpty() || !streamId.matches("\\d+")) && ch.streamUrl != null) {
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("/(\\d+)(?:\\.[a-zA-Z0-9]+)?(?:\\?|$)").matcher(ch.streamUrl);
+            if (m.find()) streamId = m.group(1);
+        }
 
-        Toast.makeText(host, "Chargement des programmes en Replay...", Toast.LENGTH_SHORT).show();
+        Toast.makeText(host, host.getString(R.string.replay_loading), Toast.LENGTH_SHORT).show();
         host.xtreamClient.fetchCatchupPrograms(pl.serverUrl, pl.username, pl.password, streamId, 3, new XtreamClient.CatchupCallback() {
             @Override
             public void onSuccess(final List<XtreamClient.EpgProgram> pastPrograms) {
                 if (host.isFinishing() || host.isDestroyed()) return;
                 if (pastPrograms.isEmpty()) {
-                    Toast.makeText(host, "Aucun programme en Replay disponible pour cette chaîne.", Toast.LENGTH_LONG).show();
+                    Toast.makeText(host, host.getString(R.string.replay_empty), Toast.LENGTH_LONG).show();
                     return;
                 }
 
@@ -213,7 +217,7 @@ final class EpgReplayDialogs {
 
                 // Sort toggle button (newest first <-> oldest first)
                 final TextView tvSortToggle = new TextView(host);
-                tvSortToggle.setText("⇅ Plus récents");
+                tvSortToggle.setText(host.getString(R.string.replay_sort_newest));
                 tvSortToggle.setTextSize(11f);
                 tvSortToggle.setTypeface(Typeface.DEFAULT_BOLD);
                 tvSortToggle.setTextColor(0xFF38BDF8);
@@ -252,7 +256,7 @@ final class EpgReplayDialogs {
                 root.addView(header);
 
                 TextView tvSub = new TextView(host);
-                tvSub.setText("Sélectionnez une émission passée pour lancer le replay :");
+                tvSub.setText(host.getString(R.string.replay_select_prompt));
                 tvSub.setTextSize(12f);
                 tvSub.setTextColor(0xFF94A3B8);
                 tvSub.setPadding(0, host.dpToPx(4), 0, host.dpToPx(12));
@@ -273,7 +277,7 @@ final class EpgReplayDialogs {
                 tvSortToggle.setOnClickListener(v -> {
                     isDesc[0] = !isDesc[0];
                     Collections.reverse(pastPrograms);
-                    tvSortToggle.setText(isDesc[0] ? "⇅ Plus récents" : "⇅ Plus anciens");
+                    tvSortToggle.setText(host.getString(isDesc[0] ? R.string.replay_sort_newest : R.string.replay_sort_oldest));
                     populateCatchupCards(listContainer, pastPrograms, dialog, ch, pl, snap);
                 });
                 tvSortToggle.setOnKeyListener((v, keyCode, event) -> {
@@ -290,7 +294,7 @@ final class EpgReplayDialogs {
                 root.addView(sv, svLp);
 
                 TextView btnClose = new TextView(host);
-                btnClose.setText("Fermer");
+                btnClose.setText(host.getString(R.string.btn_close));
                 btnClose.setTextSize(13f);
                 btnClose.setTypeface(Typeface.DEFAULT_BOLD);
                 btnClose.setTextColor(0xFF94A3B8);
@@ -456,119 +460,122 @@ final class EpgReplayDialogs {
             listContainer.addView(card);
         }
     }
+    private static String urlEncodeUtf8(String value) {
+        if (value == null) return "";
+        try {
+            return URLEncoder.encode(value, "UTF-8");
+        } catch (Exception e) {
+            return value;
+        }
+    }
+
+    static List<String> buildCatchupCandidateUrls(String serverUrl, String user, String pass,
+                                                  String cleanId, String progStart,
+                                                  long startMs, long stopMs, String preferredType) {
+        List<String> urls = new ArrayList<>();
+        if (serverUrl == null || serverUrl.trim().isEmpty() || cleanId == null || cleanId.trim().isEmpty()) {
+            return urls;
+        }
+        String server = serverUrl.trim().replaceAll("/+$", "");
+        if (!server.startsWith("http://") && !server.startsWith("https://")) {
+            server = "http://" + server;
+        }
+        String safeUser = user != null ? user.trim() : "";
+        String safePass = pass != null ? pass.trim() : "";
+        String safeId = cleanId.trim();
+
+        long durationMins = (stopMs > startMs) ? Math.max(1L, (stopMs - startMs) / (60 * 1000L)) : 60L;
+        long startSec = startMs / 1000L;
+        long stopSec = (stopMs > startMs) ? (stopMs / 1000L) : (startSec + durationMins * 60L);
+
+        String rawStart = "";
+        if (progStart != null && progStart.length() >= 16) {
+            rawStart = progStart.substring(0, 10) + ":" + progStart.substring(11, 13) + "-" + progStart.substring(14, 16);
+        }
+
+        SimpleDateFormat sdfLocal = new SimpleDateFormat("yyyy-MM-dd:HH-mm", Locale.US);
+        String localFormatted = sdfLocal.format(new Date(startMs));
+
+        SimpleDateFormat sdfUtc = new SimpleDateFormat("yyyy-MM-dd:HH-mm", Locale.US);
+        sdfUtc.setTimeZone(TimeZone.getTimeZone("UTC"));
+        String utcFormatted = sdfUtc.format(new Date(startMs));
+
+        String encUser = urlEncodeUtf8(safeUser);
+        String encPass = urlEncodeUtf8(safePass);
+
+        java.util.Set<String> seen = new java.util.LinkedHashSet<>();
+        List<String> timeFormats = new ArrayList<>();
+        if (!rawStart.isEmpty()) timeFormats.add(rawStart);
+        if (!timeFormats.contains(utcFormatted)) timeFormats.add(utcFormatted);
+        if (!timeFormats.contains(localFormatted)) timeFormats.add(localFormatted);
+
+        for (String tf : timeFormats) {
+            String tfDash = tf.replace(":", "-");
+            String encTf = urlEncodeUtf8(tf);
+            seen.add(server + "/timeshift/" + safeUser + "/" + safePass + "/" + durationMins + "/" + tf + "/" + safeId + ".ts");
+            seen.add(server + "/timeshift/" + safeUser + "/" + safePass + "/" + durationMins + "/" + tf + "/" + safeId + ".m3u8");
+            seen.add(server + "/streaming/timeshift.php?username=" + encUser + "&password=" + encPass + "&stream=" + safeId + "&start=" + encTf + "&duration=" + durationMins);
+            seen.add(server + "/streaming/timeshift.php?username=" + safeUser + "&password=" + safePass + "&stream=" + safeId + "&start=" + tf + "&duration=" + durationMins);
+            seen.add(server + "/timeshift/" + safeUser + "/" + safePass + "/" + durationMins + "/" + tfDash + "/" + safeId + ".ts");
+            seen.add(server + "/timeshift/" + encUser + "/" + encPass + "/" + durationMins + "/" + tf + "/" + safeId + ".ts");
+        }
+
+        seen.add(server + "/timeshift/" + safeUser + "/" + safePass + "/" + durationMins + "/" + startSec + "/" + safeId + ".ts");
+        seen.add(server + "/timeshift/" + safeUser + "/" + safePass + "/" + durationMins + "/" + startSec + "/" + safeId + ".m3u8");
+        seen.add(server + "/live/" + safeUser + "/" + safePass + "/" + safeId + ".m3u8?utc=" + startSec + "&lutc=" + stopSec);
+        seen.add(server + "/timeshift.php?username=" + encUser + "&password=" + encPass + "&stream=" + safeId + "&start=" + urlEncodeUtf8(utcFormatted) + "&duration=" + durationMins);
+
+        urls.addAll(seen);
+        if (preferredType != null && !preferredType.isEmpty()) {
+            List<String> prioritized = new ArrayList<>();
+            List<String> others = new ArrayList<>();
+            for (String u : urls) {
+                if (preferredType.equals(PlayerActivity.getReplayUrlType(u))) {
+                    prioritized.add(u);
+                } else {
+                    others.add(u);
+                }
+            }
+            if (!prioritized.isEmpty()) {
+                urls.clear();
+                urls.addAll(prioritized);
+                urls.addAll(others);
+            }
+        }
+        return urls;
+    }
+
     void playCatchupStream(KeoDatabase.ChannelItem ch, XtreamClient.EpgProgram prog, KeoDatabase.PlaylistItem pl) {
         try {
             if (host.prePlayerSnapshot == null) {
                 host.prePlayerSnapshot = host.captureCurrentFocusSnapshot();
             }
-            String server = pl.serverUrl.trim().replaceAll("/+$", "");
-            if (!server.startsWith("http://") && !server.startsWith("https://")) server = "http://" + server;
-            String user = pl.username.trim();
-            String pass = pl.password.trim();
-
             // Extract clean numeric streamId
             String cleanId = ch.streamId != null && !ch.streamId.isEmpty() ? ch.streamId : "";
             if (cleanId.isEmpty() && ch.id != null) {
-                cleanId = ch.id.replaceAll("^.*_", "");
+                cleanId = ch.id.replaceFirst("^.*xtream_(live|replay)_", "");
             }
-            if (cleanId.isEmpty() && ch.streamUrl != null) {
+            if ((cleanId.isEmpty() || !cleanId.matches("\\d+")) && ch.streamUrl != null) {
                 java.util.regex.Matcher m = java.util.regex.Pattern.compile("/(\\d+)(?:\\.[a-zA-Z0-9]+)?(?:\\?|$)").matcher(ch.streamUrl);
                 if (m.find()) cleanId = m.group(1);
             }
 
-            // Duration in minutes
-            long durationMins = (prog.stopMs - prog.startMs) / (60 * 1000);
-            if (durationMins <= 0) durationMins = 60;
-            long startSec = prog.startMs / 1000L;
-            long stopSec = prog.stopMs / 1000L;
-
-            // Formats for start date:
-            // 1. Raw start from server EPG (exact server clock without timezone offset issues!)
-            String rawStart = "";
-            if (prog.start != null && prog.start.length() >= 16) {
-                rawStart = prog.start.substring(0, 10) + ":" + prog.start.substring(11, 13) + "-" + prog.start.substring(14, 16);
+            SharedPreferences playerPrefs = host.getSharedPreferences("keotv_player", Context.MODE_PRIVATE);
+            String plKey = (pl.id != null && !pl.id.isEmpty()) ? ("working_replay_type_" + pl.id) : "working_replay_type";
+            String preferredType = playerPrefs.getString(plKey, "");
+            if (preferredType.isEmpty()) {
+                preferredType = playerPrefs.getString("working_replay_type", "");
             }
 
-            // 2. Local device clock format
-            SimpleDateFormat sdfLocal = new SimpleDateFormat("yyyy-MM-dd:HH-mm", Locale.US);
-            String localFormatted = sdfLocal.format(new Date(prog.startMs));
+            List<String> urls = buildCatchupCandidateUrls(
+                    pl.serverUrl, pl.username, pl.password, cleanId,
+                    prog.start, prog.startMs, prog.stopMs, preferredType);
+            if (urls.isEmpty()) {
+                Toast.makeText(host, "Impossible de construire l'URL Replay pour cette chaîne.", Toast.LENGTH_SHORT).show();
+                return;
+            }
 
-            // 3. UTC clock format
-            SimpleDateFormat sdfUtc = new SimpleDateFormat("yyyy-MM-dd:HH-mm", Locale.US);
-            sdfUtc.setTimeZone(TimeZone.getTimeZone("UTC"));
-            String utcFormatted = sdfUtc.format(new Date(prog.startMs));
-
-            String encUser = URLEncoder.encode(user, "UTF-8");
-            String encPass = URLEncoder.encode(pass, "UTF-8");
-
-            List<String> urls = new ArrayList<>();
             List<String> titles = new ArrayList<>();
-            java.util.Set<String> seen = new java.util.HashSet<>();
-
-            java.util.List<String> timeFormats = new ArrayList<>();
-            if (!rawStart.isEmpty()) timeFormats.add(rawStart);
-            if (!timeFormats.contains(localFormatted)) timeFormats.add(localFormatted);
-            if (!timeFormats.contains(utcFormatted)) timeFormats.add(utcFormatted);
-
-            for (String tf : timeFormats) {
-                String tfDash = tf.replace(":", "-");
-                // Standard TS format (Raw credentials)
-                String u1 = server + "/timeshift/" + user + "/" + pass + "/" + durationMins + "/" + tf + "/" + cleanId + ".ts";
-                if (seen.add(u1)) urls.add(u1);
-
-                // Standard HLS format
-                String u2 = server + "/timeshift/" + user + "/" + pass + "/" + durationMins + "/" + tf + "/" + cleanId + ".m3u8";
-                if (seen.add(u2)) urls.add(u2);
-
-                // Streaming PHP timeshift endpoint
-                String u3 = server + "/streaming/timeshift.php?username=" + user + "&password=" + pass + "&stream=" + cleanId + "&start=" + tf + "&duration=" + durationMins;
-                if (seen.add(u3)) urls.add(u3);
-
-                // Encoded credentials variant
-                String u4 = server + "/timeshift/" + encUser + "/" + encPass + "/" + durationMins + "/" + tf + "/" + cleanId + ".ts";
-                if (seen.add(u4)) urls.add(u4);
-
-                // Dash separator variant
-                String u5 = server + "/timeshift/" + user + "/" + pass + "/" + durationMins + "/" + tfDash + "/" + cleanId + ".ts";
-                if (seen.add(u5)) urls.add(u5);
-            }
-
-            // Unix timestamp epoch formats (XUI.one, ZapX)
-            String uEpochTs = server + "/timeshift/" + user + "/" + pass + "/" + durationMins + "/" + startSec + "/" + cleanId + ".ts";
-            if (seen.add(uEpochTs)) urls.add(uEpochTs);
-
-            String uEpochM3u8 = server + "/timeshift/" + user + "/" + pass + "/" + durationMins + "/" + startSec + "/" + cleanId + ".m3u8";
-            if (seen.add(uEpochM3u8)) urls.add(uEpochM3u8);
-
-            // Flussonic / XC HLS catchup format (m3u8 with utc/lutc parameters)
-            String uFlussonic = server + "/live/" + user + "/" + pass + "/" + cleanId + ".m3u8?utc=" + startSec + "&lutc=" + stopSec;
-            if (seen.add(uFlussonic)) urls.add(uFlussonic);
-
-            // Root timeshift.php fallback
-            String uRootPhp = server + "/timeshift.php?username=" + user + "&password=" + pass + "&stream=" + cleanId + "&start=" + localFormatted + "&duration=" + durationMins;
-            if (seen.add(uRootPhp)) urls.add(uRootPhp);
-
-            // Re-order candidate URLs to prioritize previously successful replay format
-            try {
-                String preferredType = host.getSharedPreferences("keotv_player", Context.MODE_PRIVATE).getString("working_replay_type", "");
-                if (preferredType != null && !preferredType.isEmpty()) {
-                    List<String> prioritized = new ArrayList<>();
-                    List<String> others = new ArrayList<>();
-                    for (String u : urls) {
-                        if (PlayerActivity.getReplayUrlType(u).equals(preferredType)) {
-                            prioritized.add(u);
-                        } else {
-                            others.add(u);
-                        }
-                    }
-                    if (!prioritized.isEmpty()) {
-                        urls.clear();
-                        urls.addAll(prioritized);
-                        urls.addAll(others);
-                    }
-                }
-            } catch (Exception ignored) { Log.w(MainActivity.TAG, "Non-fatal error caught", ignored); }
-
             for (int u = 0; u < urls.size(); u++) {
                 titles.add("[Replay] " + ch.name + " - " + prog.title);
             }
@@ -578,6 +585,8 @@ final class EpgReplayDialogs {
             PlayerActivity.pendingIndex = 0;
             PlayerActivity.pendingIsLive = false;
             PlayerActivity.pendingSingleStreamMode = true;
+            PlayerActivity.pendingSeriesId = null;
+            PlayerActivity.pendingPlaylistId = pl.id;
             PlayerActivity.pendingCurrentProgramTitle = prog.title;
             PlayerActivity.pendingCurrentProgramDesc = prog.desc;
             PlayerActivity.pendingCurrentProgramTime = prog.getFormattedTime();
@@ -611,9 +620,13 @@ final class EpgReplayDialogs {
             return;
         }
 
-        final String streamId = (ch.streamId != null && !ch.streamId.isEmpty())
+        String streamId = (ch.streamId != null && !ch.streamId.isEmpty())
                 ? ch.streamId
-                : ch.id.replaceFirst("^.*xtream_(live|replay)_", "");
+                : (ch.id != null ? ch.id.replaceFirst("^.*xtream_(live|replay)_", "") : "");
+        if ((streamId.isEmpty() || !streamId.matches("\\d+")) && ch.streamUrl != null) {
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("/(\\d+)(?:\\.[a-zA-Z0-9]+)?(?:\\?|$)").matcher(ch.streamUrl);
+            if (m.find()) streamId = m.group(1);
+        }
 
         Toast.makeText(host, "Chargement du guide TV...", Toast.LENGTH_SHORT).show();
         XtreamClient.EpgCallback futureEpgCb = new XtreamClient.EpgCallback() {
@@ -812,7 +825,7 @@ final class EpgReplayDialogs {
                 root.addView(sv, svLp);
 
                 TextView btnClose = new TextView(host);
-                btnClose.setText("Fermer");
+                btnClose.setText(host.getString(R.string.btn_close));
                 btnClose.setTextSize(13f);
                 btnClose.setTypeface(Typeface.DEFAULT_BOLD);
                 btnClose.setTextColor(0xFF94A3B8);
