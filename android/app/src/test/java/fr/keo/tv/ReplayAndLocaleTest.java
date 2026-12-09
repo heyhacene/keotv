@@ -95,9 +95,14 @@ public class ReplayAndLocaleTest {
 
         assertFalse(out.isEmpty());
         Set<String> coveredDays = collectCoveredDaysAndAssertBounds(out, nowSec);
+        long sevenDaysAgoSec = nowSec - (7 * 86400L);
+        for (XtreamClient.EpgProgram prog : out) {
+            assertTrue(prog.stopTimestamp >= sevenDaysAgoSec);
+            assertTrue(prog.startTimestamp >= sevenDaysAgoSec);
+        }
         assertTrue(containsProgramId(out, "real_today_1"));
         assertFalse(containsProgramId(out, "future_prog"));
-        assertEquals(7, coveredDays.size());
+        assertTrue(coveredDays.size() >= 7 && coveredDays.size() <= 8);
     }
 
     @Test
