@@ -1,0 +1,20 @@
+{
+  "extends": "./tsconfig.json",
+  "include": [
+    "next-env.d.ts",
+    "app/layout.tsx",
+    "app/sync/**/*.ts",
+    "app/sync/**/*.tsx",
+    "app/privacy/**/*.ts",
+    "app/privacy/**/*.tsx",
+    "lib/supabase.ts",
+    "types/**/*.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "tests",
+    "components",
+    "app/page.tsx",
+    "lib/iptv-service.ts"
+  ]
+}

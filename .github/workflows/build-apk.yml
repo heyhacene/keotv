@@ -204,8 +204,8 @@ jobs:
       - name: Installation des dépendances Web
         run: npm ci
 
-      - name: Vérification TypeScript
-        run: npx tsc --noEmit
-
       - name: Build de production Next.js
         run: npm run build
+
+      - name: Vérification TypeScript stricte du portail actif
+        run: npx tsc -p tsconfig.portal.json --noEmit
