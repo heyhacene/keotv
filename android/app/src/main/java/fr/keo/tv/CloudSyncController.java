@@ -348,17 +348,17 @@ final class CloudSyncController {
                 }
 
                 // 2. Restore Favorites (persisted in cloud_pending_favorites if channels not yet downloaded)
-                List<String> favList = parseIdListFromJson(userObj, "favorites");
+                List<String> favList = MainActivity.parseIdListFromJson(userObj, "favorites");
                 if (!favList.isEmpty()) {
                     host.db.restoreFavorites(favList);
                 }
 
                 // 3. Restore Hidden Bouquets & Hidden Channels
-                List<String> hiddenGroups = parseIdListFromJson(userObj, "hidden_groups");
+                List<String> hiddenGroups = MainActivity.parseIdListFromJson(userObj, "hidden_groups");
                 if (!hiddenGroups.isEmpty()) {
                     host.db.restoreHiddenCategories(hiddenGroups);
                 }
-                List<String> hiddenChannels = parseIdListFromJson(userObj, "hidden_channels");
+                List<String> hiddenChannels = MainActivity.parseIdListFromJson(userObj, "hidden_channels");
                 if (!hiddenChannels.isEmpty()) {
                     host.db.restoreHiddenChannels(hiddenChannels);
                 }
@@ -572,17 +572,17 @@ final class CloudSyncController {
                 }
 
                 // 1. Merge Favorites (Union of Cloud & Local + pending)
-                Set<String> localFavSet = mergeCloudAndLocalIds(host.db.getFavoriteChannelIds(), host.db.getPendingFavoriteIds(), null);
-                List<String> cloudFavs = parseIdListFromJson(userObj, "favorites");
-                Set<String> mergedFavs = mergeCloudAndLocalIds(localFavSet, null, cloudFavs);
+                Set<String> localFavSet = MainActivity.mergeCloudAndLocalIds(host.db.getFavoriteChannelIds(), host.db.getPendingFavoriteIds(), null);
+                List<String> cloudFavs = MainActivity.parseIdListFromJson(userObj, "favorites");
+                Set<String> mergedFavs = MainActivity.mergeCloudAndLocalIds(localFavSet, null, cloudFavs);
                 boolean favsChanged = mergedFavs.size() > localFavSet.size();
                 if (favsChanged) {
                     host.db.restoreFavorites(new ArrayList<>(mergedFavs));
                 }
 
                 // 2. Merge Hidden Groups & Hidden Channels
-                Set<String> localHiddenGroups = mergeCloudAndLocalIds(host.db.getHiddenCategoryIds(), host.db.getPendingHiddenCategoryIds(), null);
-                Set<String> mergedHiddenGroups = mergeCloudAndLocalIds(localHiddenGroups, null, parseIdListFromJson(userObj, "hidden_groups"));
+                Set<String> localHiddenGroups = MainActivity.mergeCloudAndLocalIds(host.db.getHiddenCategoryIds(), host.db.getPendingHiddenCategoryIds(), null);
+                Set<String> mergedHiddenGroups = MainActivity.mergeCloudAndLocalIds(localHiddenGroups, null, MainActivity.parseIdListFromJson(userObj, "hidden_groups"));
                 boolean hiddenChanged = mergedHiddenGroups.size() > localHiddenGroups.size();
                 if (hiddenChanged) {
                     host.db.restoreHiddenCategories(new ArrayList<>(mergedHiddenGroups));
@@ -590,7 +590,7 @@ final class CloudSyncController {
 
                 Set<String> mergedHiddenChans = new HashSet<>(host.db.getHiddenChannelIds());
                 boolean hiddenChChanged = false;
-                for (String chId : parseIdListFromJson(userObj, "hidden_channels")) {
+                for (String chId : MainActivity.parseIdListFromJson(userObj, "hidden_channels")) {
                     if (mergedHiddenChans.add(chId)) hiddenChChanged = true;
                 }
                 if (hiddenChChanged) {

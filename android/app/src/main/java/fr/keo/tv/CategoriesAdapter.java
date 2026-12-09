@@ -144,7 +144,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
         return icon + name;
     }
-        private final List<KeoDatabase.CategoryItem> items = new ArrayList<>();
+        final List<KeoDatabase.CategoryItem> items = new ArrayList<>();
         private int selectedPos = 0;
 
         public void setItems(List<KeoDatabase.CategoryItem> newItems) {

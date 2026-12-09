@@ -157,7 +157,7 @@ final class TmdbSearchHelper {
         });
     }
 
-    private static int extractCreditYear(JsonObject c) {
+    static int extractCreditYear(JsonObject c) {
         if (c == null) return 0;
         String dateStr = "";
         if (c.has("release_date") && !c.get("release_date").isJsonNull()) {

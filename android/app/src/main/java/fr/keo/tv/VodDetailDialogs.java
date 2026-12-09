@@ -441,7 +441,7 @@ final class VodDetailDialogs {
                     : (r.has("original_name") && !r.get("original_name").isJsonNull() ? r.get("original_name").getAsString() : "");
             String n1 = KeoDatabase.normalizeTitleForMatch(t1);
             String n2 = KeoDatabase.normalizeTitleForMatch(t2);
-            int y = extractCreditYear(r);
+            int y = TmdbSearchHelper.extractCreditYear(r);
 
             int score = 0;
             if (n1.equals(targetNorm) || n2.equals(targetNorm)) {
