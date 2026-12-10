@@ -138,7 +138,9 @@ public class XtreamClient {
                                 long sec = Long.parseLong(exp);
                                 java.text.SimpleDateFormat sdf = new java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.FRANCE);
                                 expDate = sdf.format(new java.util.Date(sec * 1000));
-                            } catch (Exception ignored) {}
+                            } catch (Exception ignored) {
+                                // ignoré volontairement : date d'expiration facultative non numérique
+                            }
                         }
                     }
 
@@ -805,7 +807,9 @@ public class XtreamClient {
                     }
                     return timeStart;
                 }
-            } catch (Exception ignored) {}
+            } catch (Exception ignored) {
+                // ignoré volontairement : format horaire EPG facultatif invalide
+            }
             return "";
         }
 
@@ -842,7 +846,9 @@ public class XtreamClient {
                         return s;
                     }
                 }
-            } catch (Exception ignored) {}
+            } catch (Exception ignored) {
+                // ignoré volontairement : libellé de jour EPG facultatif invalide
+            }
             return isEn ? "Catchup" : "Replay";
         }
 
@@ -884,7 +890,9 @@ public class XtreamClient {
                     return utf8;
                 }
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) {
+            // ignoré volontairement : texte non encodé en Base64, retour brut
+        }
         return text;
     }
 
@@ -922,7 +930,9 @@ public class XtreamClient {
                     }
                 }
             }
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            Log.w("KeoTV/XtreamClient", "Échec du parsing JSON EPG", e);
+        }
         return list;
     }
 
@@ -953,7 +963,9 @@ public class XtreamClient {
                         String key = p.startTimestamp > 0 ? String.valueOf(p.startTimestamp) : p.title + "_" + p.start;
                         merged.put(key, p);
                     }
-                } catch (Exception ignored) {}
+                } catch (Exception e) {
+                    Log.w("KeoTV/XtreamClient", "Échec récupération EPG historique (get_simple_data_table)", e);
+                }
 
                 // 2. Fallback: If no past programs from get_simple_data_table, try full get_epg
                 if (merged.isEmpty()) {
@@ -968,7 +980,9 @@ public class XtreamClient {
                             String key = p.startTimestamp > 0 ? String.valueOf(p.startTimestamp) : p.title + "_" + p.start;
                             merged.put(key, p);
                         }
-                    } catch (Exception ignored) {}
+                    } catch (Exception e) {
+                        Log.w("KeoTV/XtreamClient", "Échec récupération EPG complet (get_epg)", e);
+                    }
                 }
 
                 // 3. Fetch short EPG for current and future listings
@@ -982,7 +996,9 @@ public class XtreamClient {
                             merged.put(key, p);
                         }
                     }
-                } catch (Exception ignored) {}
+                } catch (Exception e) {
+                    Log.w("KeoTV/XtreamClient", "Échec récupération EPG court (get_short_epg)", e);
+                }
 
                 // 4. If channel has catchup/archive enabled, ensure past programs exist even if provider EPG lacks descriptions
                 if (hasArchive) {
@@ -1077,7 +1093,9 @@ public class XtreamClient {
                 try {
                     String s = obj.get("start_timestamp").getAsString().trim();
                     if (!s.isEmpty()) p.startTimestamp = Long.parseLong(s);
-                } catch (Exception ignored) {}
+                } catch (Exception ignored) {
+                    // ignoré volontairement : timestamp de début facultatif invalide, repli sur la date texte
+                }
             }
             if (p.startTimestamp == 0 && !p.start.isEmpty()) {
                 try {
@@ -1093,7 +1111,9 @@ public class XtreamClient {
                             SimpleDateFormat sdfIso = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US);
                             Date d = sdfIso.parse(p.start);
                             if (d != null) p.startTimestamp = d.getTime() / 1000L;
-                        } catch (Exception ignored) {}
+                        } catch (Exception ignored) {
+                            // ignoré volontairement : format de date de début non reconnu
+                        }
                     }
                 }
             }
@@ -1102,7 +1122,9 @@ public class XtreamClient {
                 try {
                     String s = obj.get("stop_timestamp").getAsString().trim();
                     if (!s.isEmpty()) p.stopTimestamp = Long.parseLong(s);
-                } catch (Exception ignored) {}
+                } catch (Exception ignored) {
+                    // ignoré volontairement : timestamp de fin facultatif invalide, repli sur la date texte
+                }
             }
             if (p.stopTimestamp == 0 && !p.stop.isEmpty()) {
                 try {
@@ -1118,7 +1140,9 @@ public class XtreamClient {
                             SimpleDateFormat sdfIso = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US);
                             Date d = sdfIso.parse(p.stop);
                             if (d != null) p.stopTimestamp = d.getTime() / 1000L;
-                        } catch (Exception ignored) {}
+                        } catch (Exception ignored) {
+                            // ignoré volontairement : format de date de fin non reconnu
+                        }
                     }
                 }
             }
@@ -1200,7 +1224,9 @@ public class XtreamClient {
                             }
                             p.startMs = p.startTimestamp * 1000L;
                             p.stopMs = p.stopTimestamp * 1000L;
-                        } catch (Exception ignored) {}
+                        } catch (Exception ignored) {
+                            // ignoré volontairement : horodatage EPG facultatif invalide
+                        }
 
                         list.add(p);
                         if (nowSec >= p.startTimestamp && nowSec <= p.stopTimestamp) {

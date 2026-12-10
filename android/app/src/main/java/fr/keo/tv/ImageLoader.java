@@ -43,7 +43,9 @@ public class ImageLoader {
         if (urlStr == null || urlStr.trim().isEmpty()) {
             try {
                 imageView.setImageResource(placeholder);
-            } catch (Throwable ignored) {}
+            } catch (Throwable ignored) {
+                // ignoré volontairement : image de remplacement facultative sur vue invalide
+            }
             return;
         }
 
@@ -69,7 +71,9 @@ public class ImageLoader {
         } catch (Throwable t) {
             try {
                 imageView.setImageResource(placeholder);
-            } catch (Throwable ignored) {}
+            } catch (Throwable ignored) {
+                // ignoré volontairement : image de remplacement facultative après échec Glide
+            }
         }
     }
 
@@ -84,6 +88,8 @@ public class ImageLoader {
             if (ctx != null) {
                 Glide.with(ctx).clear(imageView);
             }
-        } catch (Throwable ignored) {}
+        } catch (Throwable ignored) {
+            // ignoré volontairement : nettoyage Glide ignoré si le contexte est détruit
+        }
     }
 }
