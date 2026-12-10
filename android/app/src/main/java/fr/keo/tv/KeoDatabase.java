@@ -1473,8 +1473,8 @@ public class KeoDatabase extends SQLiteOpenHelper {
             try {
                 android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
                 ensureVodCatalogIndex();
-            } catch (Throwable t) {
-                android.util.Log.w("KeoTV/KeoDatabase", "Échec préchauffage index de recherche", t);
+            } catch (Throwable ex) {
+                android.util.Log.w("KeoTV/KeoDatabase", "Échec préchauffage index de recherche", ex);
             }
         }, "KeoSearchIndexWarmup");
         t.setDaemon(true);
