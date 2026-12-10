@@ -87,7 +87,9 @@ public final class PlaylistManager {
             if (clean.length() == 8) {
                 return (int) Long.parseLong(clean, 16);
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) {
+            // ignoré volontairement : couleur hexadécimale invalide, valeur par défaut utilisée
+        }
         return 0xFF38BDF8;
     }
 

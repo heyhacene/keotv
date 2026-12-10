@@ -482,7 +482,7 @@ public final class M3uClient {
             factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
             factory.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
         } catch (Exception ignored) {
-            // Certaines implémentations Android SAX ignorent certaines features
+            // ignoré volontairement : certaines implémentations Android SAX ignorent certaines features
         }
 
         final SimpleDateFormat outFmt = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);

@@ -1299,14 +1299,18 @@ public class PlayerActivity extends AppCompatActivity {
                 .build();
         playerView.setPlayer(player);
         if (mediaSession != null) {
-            try { mediaSession.release(); } catch (Exception ignored) {}
+            try { mediaSession.release(); } catch (Exception ignored) {
+                // ignoré volontairement : libération de l'ancienne session média
+            }
             mediaSession = null;
         }
         try {
             mediaSession = new MediaSession.Builder(this, player)
                     .setId("keotv_session_" + System.currentTimeMillis())
                     .build();
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            android.util.Log.w("KeoTV/PlayerActivity", "Échec création MediaSession", e);
+        }
 
         List<MediaItem> items = new ArrayList<>();
         List<String> validUrls = new ArrayList<>();
@@ -1528,7 +1532,9 @@ public class PlayerActivity extends AppCompatActivity {
                 }
                 return pos;
             }
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            android.util.Log.w("KeoTV/PlayerActivity", "Échec lecture position VOD enregistrée", e);
+        }
         return 0L;
     }
 
@@ -1542,7 +1548,9 @@ public class PlayerActivity extends AppCompatActivity {
                 root.remove(url);
                 prefs.edit().putString(KEY_POSITIONS_JSON, root.toString()).apply();
             }
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            android.util.Log.w("KeoTV/PlayerActivity", "Échec suppression position VOD enregistrée", e);
+        }
     }
 
     private void saveCurrentPlaybackPosition(boolean forceCompleted) {
@@ -1597,7 +1605,9 @@ public class PlayerActivity extends AppCompatActivity {
 
             prefs.edit().putString(KEY_POSITIONS_JSON, root.toString()).apply();
             lastSavedPositionAtMs = now;
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            android.util.Log.w("KeoTV/PlayerActivity", "Échec sauvegarde position VOD", e);
+        }
     }
 
     private String getCurrentPlayingUrl() {
@@ -1607,7 +1617,9 @@ public class PlayerActivity extends AppCompatActivity {
             if (idx >= 0 && idx < pendingUrls.size()) {
                 return pendingUrls.get(idx);
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) {
+            // ignoré volontairement : lecture facultative de l'URL en cours hors limites
+        }
         return "";
     }
 
@@ -2073,7 +2085,9 @@ public class PlayerActivity extends AppCompatActivity {
                         }
                     }
                 }
-            } catch (Exception ignored) {}
+            } catch (Exception e) {
+                android.util.Log.w("KeoTV/PlayerActivity", "Échec récupération EPG dynamique lecteur", e);
+            }
         });
     }
 
@@ -2084,7 +2098,9 @@ public class PlayerActivity extends AppCompatActivity {
             try {
                 byte[] decoded = android.util.Base64.decode(trimmed, android.util.Base64.DEFAULT);
                 return new String(decoded, "UTF-8");
-            } catch (Exception ignored) {}
+            } catch (Exception ignored) {
+                // ignoré volontairement : texte EPG non encodé en Base64
+            }
         }
         return trimmed;
     }
@@ -2148,7 +2164,9 @@ public class PlayerActivity extends AppCompatActivity {
                 Date d = sdf.parse(dateStr.trim());
                 if (d != null) return d.getTime() / 1000;
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) {
+            // ignoré volontairement : format d'horodatage EPG facultatif invalide
+        }
         return 0L;
     }
 
@@ -2544,7 +2562,9 @@ public class PlayerActivity extends AppCompatActivity {
                 prefetchPlayer.stop();
                 prefetchPlayer.clearMediaItems();
                 prefetchPlayer.release();
-            } catch (Exception ignored) {}
+            } catch (Exception ignored) {
+                // ignoré volontairement : arrêt et libération du lecteur de préchargement
+            }
             prefetchPlayer = null;
         }
         prefetchTargetIdx = -1;
@@ -2633,7 +2653,9 @@ public class PlayerActivity extends AppCompatActivity {
                     old.removeListener(playerListener);
                     old.setVolume(0f);
                     old.stop();
-                } catch (Exception ignored) {}
+                } catch (Exception ignored) {
+                    // ignoré volontairement : arrêt de l'ancien lecteur lors du basculement
+                }
             }
             // Re-enable audio on the promoted player
             next.setTrackSelectionParameters(
@@ -2654,7 +2676,9 @@ public class PlayerActivity extends AppCompatActivity {
                 try {
                     old.clearMediaItems();
                     old.release();
-                } catch (Exception ignored) {}
+                } catch (Exception ignored) {
+                    // ignoré volontairement : libération de l'ancien lecteur après basculement
+                }
             }
             return true;
         } catch (Exception e) {
@@ -2751,7 +2775,9 @@ public class PlayerActivity extends AppCompatActivity {
                     }
                 }
             });
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            android.util.Log.w("KeoTV/PlayerActivity", "Échec mise à jour des libellés audio/sous-titres", e);
+        }
     }
 
     private interface TrackSelectCallback {
@@ -3179,11 +3205,15 @@ public class PlayerActivity extends AppCompatActivity {
         releasePrefetchPlayer();
         try {
             epgFetchExecutor.shutdownNow();
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) {
+            // ignoré volontairement : arrêt du pool EPG à la fermeture
+        }
         if (mediaSession != null) {
             try {
                 mediaSession.release();
-            } catch (Exception ignored) {}
+            } catch (Exception ignored) {
+                // ignoré volontairement : libération MediaSession à la fermeture
+            }
             mediaSession = null;
         }
         if (player != null) {

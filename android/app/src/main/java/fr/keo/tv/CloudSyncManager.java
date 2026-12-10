@@ -94,7 +94,9 @@ public final class CloudSyncManager {
                 if (errObj.has("message") && !errObj.get("message").isJsonNull()) {
                     return errObj.get("message").getAsString();
                 }
-            } catch (Exception ignored) {}
+            } catch (Exception ignored) {
+                // ignoré volontairement : corps d'erreur non JSON, repli sur le texte brut
+            }
             if (rawBody.length() <= 140) return rawBody;
             return rawBody.substring(0, 140) + "...";
         }
