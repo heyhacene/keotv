@@ -3,6 +3,7 @@
   "include": [
     "next-env.d.ts",
     "app/layout.tsx",
+    "app/page.tsx",
     "app/sync/**/*.ts",
     "app/sync/**/*.tsx",
     "app/privacy/**/*.ts",
@@ -11,10 +12,6 @@
     "types/**/*.ts"
   ],
   "exclude": [
-    "node_modules",
-    "tests",
-    "components",
-    "app/page.tsx",
-    "lib/iptv-service.ts"
+    "node_modules"
   ]
 }
