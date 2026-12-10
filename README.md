@@ -1,6 +1,10 @@
-# 📺 KeoTV - Lecteur IPTV TiviMate pour Android TV & Mobile
+# 📺 KeoTV — Lecteur IPTV Natif Android TV & Mobile
 
-**KeoTV** est un lecteur IPTV moderne, ultra-léger et ultra-fluide inspiré de l'ergonomie de référence de **TiviMate**, conçu pour fonctionner nativement sur **Android TV** (via télécommande D-Pad) et sur **Smartphones/Tablettes Android** (via écran tactile).
+**KeoTV** (`fr.keo.tv`) est un lecteur IPTV **100 % natif Android en Java** conçu pour **Android TV** (navigation télécommande D-Pad / Leanback) et **smartphones / tablettes Android** (interface tactile). Le dépôt inclut également un petit **portail web Next.js** (déployé sur Vercel) dédié à la synchronisation Cloud optionnelle et à la politique de confidentialité.
+
+> KeoTV est un lecteur multimédia neutre : aucune chaîne, aucun flux vidéo ni aucune playlist n'est intégré ou fourni avec l'application.
+
+---
 
 ## 📥 Installation sur Android TV & Fire TV
 
@@ -13,41 +17,89 @@ Pour installer rapidement KeoTV sur votre télévision sans câble :
 
 ---
 
-## ✨ Points forts & Fonctionnalités
+## ✨ Fonctionnalités (vérifiées dans l'application native)
 
-* 🎯 **Expérience TiviMate TV-First** : Grille de programmes en 3 volets (Groupes / Chaînes / Détails du programme) avec sélection au curseur D-Pad.
-* ⚡ **Mini-Player Permanent (Picture-in-Preview)** : Le flux vidéo continue de tourner en direct dans le coin supérieur sans coupure sonore ni vidéo pendant que vous explorez les chaînes.
-* 🚀 **Zapping Rapide & OSD Plein Écran** :
-  * Affichage automatique du bandeau d'informations (Numéro, Nom, Résolution FHD/4K, Titre de l'émission, barre de temps restante et émission suivante).
-  * Zapping rapide via les touches `▲` et `▼` sans quitter le mode plein écran.
-* 💾 **Capacité Très Grosses Playlists (IndexedDB)** :
-  * Moteur de base de données local basé sur Dexie.js capable d'indexer plus de 100 000 chaînes, séries et VOD sans saturer la mémoire vive de la TV box.
-* 🔄 **Synchronisation Cloud Multi-Appareils** :
-  * Appairage instantané par **Code PIN à 4 ou 6 caractères** (ex: `KEO-8742`) entre votre télévision du salon, votre télévision de chambre et votre smartphone.
-  * Synchronisation en temps réel de vos favoris, playlists, catégories masquées et préférences.
-* 🌐 **Compatibilité Xtream Codes & M3U** :
-  * Connexion simple via API Xtream (URL Serveur + Utilisateur + Mot de passe) ou via lien direct M3U/M3U8.
+* **Multi-offres IPTV (Xtream Codes & M3U)** :
+  * Ajout, activation/désactivation, réordonnancement et suppression de plusieurs comptes Xtream ou playlists M3U/M3U8 (avec EPG XMLTV optionnel).
+* **Guide TV (EPG) & Replay dynamique** :
+  * Timeline horizontale inline sur chaque chaîne avec barre de progression en direct et détails des programmes.
+  * Replay / Catchup multi-jours adaptatif selon la durée d'archive de la chaîne (`tv_archive_duration`), avec onglets par jour et bascule automatique entre formats Xtream.
+* **Films & Séries (VOD)** :
+  * Catalogue en grille, fiches détaillées (synopsis, casting, saisons/épisodes), reprise de lecture persistée localement, passage d'intro, mémorisation des pistes audio et sous-titres.
+* **Lecteur AndroidX Media3 (ExoPlayer 1.6.1)** :
+  * Accélération matérielle configurable, tampon de lecture ajustable, durée d'affichage de l'OSD réglable, formats d'image (`Adapter`, `Remplir`, `16:9`, `4:3`) et intégration `MediaSession`.
+* **Organisation, Favoris & Contrôle Parental** :
+  * Favoris transverses, section « Pour vous », recherche locale dans le catalogue SQLite, masquage et réorganisation des bouquets et chaînes.
+  * Code PIN parental protégé par hachage PBKDF2 avec temporisation anti-force brute.
+* **Interface bilingue & accessibilité** :
+  * Langue sélectionnable (Automatique, Français, English) et taille des caractères ajustable.
+* **Synchronisation Cloud optionnelle & Sécurité** :
+  * Sans compte Cloud, toutes les données restent strictement en local dans SQLite (`WAL`).
+  * Compte Cloud optionnel via Supabase Auth (e-mail + mot de passe, isolation `auth.uid() = id` par Row Level Security).
+  * Chiffrement local AES-256-GCM des mots de passe et jetons via `AndroidKeyStore`, `allowBackup="false"`, et validation explicite des certificats HTTPS par hôte.
 
 ---
 
 ## 🎮 Commandes & Raccourcis Télécommande / Clavier
 
-| Touche Télécommande | Touche Clavier (PC) | Action |
-| :--- | :--- | :--- |
-| **Flèches Directionnelles** | `▲` / `▼` / `◀` / `▶` | Déplacer le curseur entre Menu, Catégories et Chaînes |
-| **Bouton OK / Select** | `Touche Entrée` | **1er appui** : Joue la chaîne dans l'aperçu<br>**2e appui** : Passe la vidéo en Plein Écran |
-| **Bouton Retour** | `Touche Échap` / `Retour Arrière` | Quitter le plein écran / Revenir au volet précédent |
-| **Touche Jaune / F** | `Touche F` | Ajouter / Retirer des favoris instantanément |
-| **Touches Numériques** | `0` à `9` | Saut direct vers le canal numérique |
-| **Haut / Bas en Plein Écran**| `▲` / `▼` | Zapping rapide vers la chaîne précédente / suivante |
+| Touche Télécommande / Clavier | Action |
+| :--- | :--- |
+| **Flèches directionnelles (`▲` / `▼` / `◀` / `▶`)** | Naviguer dans les menus, bouquets, chaînes, grilles VOD et la timeline EPG horizontale |
+| **`OK` / `Entrée`** | Ouvrir la chaîne / le détail VOD, lancer le direct, le replay ou un programme |
+| **`Retour` / `Échap`** | Fermer le lecteur, un dialogue ou revenir à l'écran précédent |
+| **`▲` / `▼` / `CH+` / `CH-` (en lecture Direct)** | Zapping rapide vers la chaîne précédente ou suivante |
+| **`Avance rapide` / `R1` / `Touche Rouge`** | Passer l'intro en lecture vidéo |
 
 ---
 
-## 🛠️ Stack Technique
+## 🏗️ Architecture & Stack Technique
 
-* **Framework** : Next.js 14 (Export statique sans serveur pour démarrage instantané) + React 18
-* **Styling** : Tailwind CSS (Thème TV sombre OLED à fort contraste) + Lucide Icons
-* **Moteur Vidéo** : HLS.js (Transmuxage et lecture des flux Live & VOD)
-* **Base de Données Locale** : IndexedDB (Dexie.js)
-* **Synchronisation Cloud** : Supabase Realtime
-* **Packaging Android** : Capacitor Android avec support Android TV Leanback
+* **Application Android (`android/`)** : Java (source/target Java 17), `minSdk 24`, `compileSdk 35`, `targetSdk 35`.
+* **Lecteur vidéo** : AndroidX Media3 `1.6.1` (`ExoPlayer`, HLS, OkHttp DataSource, `MediaSession`).
+* **Base locale & images** : SQLite natif en mode WAL (`KeoDatabase`), Glide `4.16.0`, Gson `2.10.1`.
+* **Variantes de distribution (`android/app/build.gradle`)** :
+  * `direct` (`ENABLE_SELF_UPDATE = true`) : produit un `.apk` avec vérification des mises à jour intégrée via GitHub Releases et contrôle d'empreinte **SHA-256** (`UpdateManager`).
+  * `playStore` (`ENABLE_SELF_UPDATE = false`) : produit un Android App Bundle (`.aab`) avec mise à jour intégrée désactivée.
+* **Portail Web (`app/`, `lib/supabase.ts`, `types/`)** : Next.js 16.5.1 (export statique, Turbopack), React 19, TypeScript, Tailwind CSS 3 et `@supabase/supabase-js`.
+
+---
+
+## 🛠️ Compiler et Tester en Local
+
+### Application Android (`android/`)
+Prérequis : JDK 21 et Android SDK (`ANDROID_HOME` ou `android/local.properties`).
+
+```bash
+cd android
+# Tests unitaires JUnit / Robolectric et analyse statique Android Lint
+./gradlew testDirectReleaseUnitTest testPlayStoreReleaseUnitTest lintDirectRelease lintPlayStoreRelease
+
+# Compiler l'APK Direct et le Bundle Play Store (non signés en local)
+./gradlew assembleDirectRelease bundlePlayStoreRelease
+```
+
+### Portail Web Next.js (racine du dépôt)
+Prérequis : Node.js `>= 20.9.0` (Node 22 LTS recommandé).
+
+Variables d'environnement optionnelles (le portail utilise uniquement la clé publique `anon` Supabase côté client) :
+* `NEXT_PUBLIC_SUPABASE_URL`
+* `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+
+Le schéma SQL de référence pour Supabase se trouve dans [`docs/supabase-schema.sql`](docs/supabase-schema.sql).
+
+```bash
+npm ci
+npm run dev       # Serveur local sur http://localhost:3000 (redirige vers /sync et /privacy)
+npm run build     # Export statique de production
+npx tsc -p tsconfig.portal.json --noEmit
+```
+
+---
+
+## 🚀 Publication & Signature des Versions
+
+Les builds officiels sont automatisés sur GitHub Actions (`.github/workflows/build-apk.yml`) et analysés par CodeQL (`.github/workflows/codeql.yml`) :
+* Exécution des tests unitaires JUnit/Robolectric et d'Android Lint sur `direct` et `playStore`.
+* Compilation de `KeoTV.apk` (variante `direct`) et du bundle `.aab` (variante `playStore`).
+* Signature cryptographique effectuée exclusivement dans le workflow CI à l'aide des secrets GitHub configurés sur le dépôt (aucune clé ni mot de passe n'est stocké dans le code), accompagnée de la génération des empreintes `.sha256`.
+* Publication automatique de l'APK direct et de son empreinte SHA-256 sur GitHub Releases lors des builds sur `main`.
