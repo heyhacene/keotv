@@ -23,6 +23,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
     private static KeoDatabase instance;
 
     private final KeoSettingsDao settingsDao = new KeoSettingsDao(this);
+    private final KeoPlaylistDao playlistDao = new KeoPlaylistDao(this);
 
     public static synchronized KeoDatabase getInstance(Context context) {
         if (instance == null) {
@@ -399,198 +400,45 @@ public class KeoDatabase extends SQLiteOpenHelper {
         public int sortOrder = 0;
     }
 
-    private PlaylistItem cursorToPlaylist(Cursor c, SQLiteDatabase db) {
-        PlaylistItem item = new PlaylistItem();
-        item.id = c.getString(0);
-        item.name = c.getString(1);
-        item.type = c.getString(2);
-        item.serverUrl = c.getString(3);
-        item.username = c.getString(4);
-        String rawPass = c.getString(5);
-        item.password = SecureVault.decrypt(rawPass);
-        item.expDate = c.getString(6);
-        item.lastSyncAt = c.getString(7);
-        if (c.getColumnCount() > 8) {
-            item.m3uUrl = c.getString(8);
-            item.epgUrl = c.getString(9);
-            String col = c.getString(10);
-            item.colorHex = (col != null && !col.isEmpty()) ? col : "#38BDF8";
-            item.enabled = c.isNull(11) || c.getInt(11) == 1;
-            item.sortOrder = c.isNull(12) ? 0 : c.getInt(12);
-        }
-        if (rawPass != null && !rawPass.isEmpty() && !SecureVault.isEncrypted(rawPass) && db != null) {
-            try {
-                String enc = SecureVault.encrypt(rawPass);
-                if (SecureVault.isEncrypted(enc)) {
-                    ContentValues cv = new ContentValues();
-                    cv.put("password", enc);
-                    getWritableDatabase().update("playlists", cv, "id = ?", new String[]{item.id});
-                }
-            } catch (Exception e) {
-                LogSafe.w("KeoDatabase", "Migration chiffrement mot de passe ignorée", e);
-            }
-        }
-        return item;
-    }
-
     // Playlist queries
     public List<PlaylistItem> getAllPlaylists() {
-        List<PlaylistItem> list = new ArrayList<>();
-        SQLiteDatabase db = getReadableDatabase();
-        ensureColumnsExist(db);
-        Cursor c = null;
-        try {
-            c = db.rawQuery("SELECT id, name, type, server_url, username, password, exp_date, last_sync_at, m3u_url, epg_url, color_hex, is_enabled, sort_order FROM playlists ORDER BY sort_order ASC, rowid ASC", null);
-            while (c != null && c.moveToNext()) {
-                list.add(cursorToPlaylist(c, db));
-            }
-        } catch (Exception e) {
-            LogSafe.w("KeoDatabase", "getAllPlaylists fallback", e);
-            if (c != null) { try { c.close(); } catch (Exception ignored) {
-                // ignoré volontairement : fermeture du curseur SQLite
-            } c = null; }
-            try {
-                c = db.rawQuery("SELECT id, name, type, server_url, username, password, exp_date, last_sync_at FROM playlists ORDER BY rowid ASC", null);
-                while (c != null && c.moveToNext()) {
-                    list.add(cursorToPlaylist(c, db));
-                }
-            } catch (Exception fallbackEx) {
-                LogSafe.w("KeoTV/KeoDatabase", "Échec requête de repli getAllPlaylists", fallbackEx);
-            }
-        } finally {
-            if (c != null) try { c.close(); } catch (Exception ignored) {
-                // ignoré volontairement : fermeture du curseur SQLite
-            }
-        }
-        return list;
+        return playlistDao.getAllPlaylists();
     }
 
     public List<PlaylistItem> getEnabledPlaylists() {
-        List<PlaylistItem> out = new ArrayList<>();
-        for (PlaylistItem p : getAllPlaylists()) {
-            if (p != null && p.enabled) out.add(p);
-        }
-        return out;
+        return playlistDao.getEnabledPlaylists();
     }
 
     public PlaylistItem getPlaylistById(String playlistId) {
-        if (playlistId == null || playlistId.isEmpty()) return null;
-        for (PlaylistItem p : getAllPlaylists()) {
-            if (playlistId.equals(p.id)) return p;
-        }
-        return null;
+        return playlistDao.getPlaylistById(playlistId);
     }
 
     public PlaylistItem getPlaylistForChannel(ChannelItem ch) {
-        if (ch != null && ch.playlistId != null && !ch.playlistId.isEmpty()) {
-            PlaylistItem matched = getPlaylistById(ch.playlistId);
-            if (matched != null) return matched;
-        }
-        return getActivePlaylist();
+        return playlistDao.getPlaylistForChannel(ch);
     }
 
     public PlaylistItem getActivePlaylist() {
-        List<PlaylistItem> all = getAllPlaylists();
-        if (all.isEmpty()) return null;
-        for (PlaylistItem p : all) {
-            if (p.enabled) return p;
-        }
-        return all.get(0);
+        return playlistDao.getActivePlaylist();
     }
 
     public void savePlaylist(PlaylistItem pl) {
-        if (pl == null) return;
-        SQLiteDatabase db = getWritableDatabase();
-        ensureColumnsExist(db);
-        ContentValues cv = new ContentValues();
-        cv.put("id", (pl.id != null && !pl.id.isEmpty()) ? pl.id : "active_xtream");
-        cv.put("name", pl.name);
-        cv.put("type", pl.type != null ? pl.type : "xtream");
-        cv.put("server_url", pl.serverUrl);
-        cv.put("username", pl.username);
-        cv.put("password", SecureVault.encrypt(pl.password));
-        cv.put("exp_date", pl.expDate);
-        cv.put("last_sync_at", pl.lastSyncAt);
-        cv.put("m3u_url", pl.m3uUrl);
-        cv.put("epg_url", pl.epgUrl);
-        cv.put("color_hex", (pl.colorHex != null && !pl.colorHex.isEmpty()) ? pl.colorHex : "#38BDF8");
-        cv.put("is_enabled", pl.enabled ? 1 : 0);
-        cv.put("sort_order", pl.sortOrder);
-        db.insertWithOnConflict("playlists", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+        playlistDao.savePlaylist(pl);
     }
 
     public void setPlaylistEnabled(String playlistId, boolean enabled) {
-        if (playlistId == null || playlistId.isEmpty()) return;
-        SQLiteDatabase db = getWritableDatabase();
-        ensureColumnsExist(db);
-        ContentValues cv = new ContentValues();
-        cv.put("is_enabled", enabled ? 1 : 0);
-        db.update("playlists", cv, "id = ?", new String[]{playlistId});
-        invalidateVodCatalogCache();
+        playlistDao.setPlaylistEnabled(playlistId, enabled);
     }
 
     public void deletePlaylist(String playlistId) {
-        if (playlistId == null || playlistId.isEmpty()) return;
-        invalidateVodCatalogCache();
-        SQLiteDatabase db = getWritableDatabase();
-        db.beginTransaction();
-        try {
-            db.execSQL("DELETE FROM playlists WHERE id = ?", new String[]{playlistId});
-            db.execSQL("DELETE FROM categories WHERE playlist_id = ?", new String[]{playlistId});
-            db.execSQL("DELETE FROM channels WHERE playlist_id = ?", new String[]{playlistId});
-            try {
-                db.execSQL("DELETE FROM movie_actors WHERE playlist_id = ?", new String[]{playlistId});
-            } catch (Exception e) {
-                LogSafe.w("KeoTV/KeoDatabase", "Échec nettoyage movie_actors lors suppression playlist", e);
-            }
-            db.setTransactionSuccessful();
-        } finally {
-            db.endTransaction();
-        }
-        invalidateVodCatalogCache();
+        playlistDao.deletePlaylist(playlistId);
     }
 
     public Map<String, int[]> getChannelCountsByPlaylist() {
-        Map<String, int[]> counts = new HashMap<>();
-        SQLiteDatabase db = getReadableDatabase();
-        Cursor c = null;
-        try {
-            c = db.rawQuery(
-                    "SELECT COALESCE(NULLIF(playlist_id, ''), 'active_xtream'), stream_type, COUNT(*) "
-                            + "FROM channels WHERE is_separator = 0 GROUP BY COALESCE(NULLIF(playlist_id, ''), 'active_xtream'), stream_type",
-                    null);
-            while (c != null && c.moveToNext()) {
-                String pid = c.getString(0);
-                String st = c.getString(1);
-                int cnt = c.getInt(2);
-                int[] arr = counts.get(pid);
-                if (arr == null) {
-                    arr = new int[3];
-                    counts.put(pid, arr);
-                }
-                if ("live".equals(st)) arr[0] = cnt;
-                else if ("vod".equals(st)) arr[1] = cnt;
-                else if ("series".equals(st)) arr[2] = cnt;
-            }
-        } catch (Exception e) {
-            LogSafe.w("KeoTV/KeoDatabase", "Échec comptage des chaînes par offre", e);
-        } finally {
-            if (c != null) try { c.close(); } catch (Exception ignored) {
-                // ignoré volontairement : fermeture du curseur SQLite
-            }
-        }
-        return counts;
+        return playlistDao.getChannelCountsByPlaylist();
     }
 
-    private void appendPlaylistFilter(StringBuilder sql, List<String> args, String colPrefix, String playlistFilterId) {
-        String p = (colPrefix != null) ? colPrefix : "";
-        if (playlistFilterId != null && !playlistFilterId.isEmpty()) {
-            sql.append(" AND ").append(p).append("playlist_id = ?");
-            args.add(playlistFilterId);
-        } else {
-            sql.append(" AND (").append(p).append("playlist_id IS NULL OR ").append(p).append("playlist_id = '' OR ")
-                    .append(p).append("playlist_id NOT IN (SELECT id FROM playlists WHERE is_enabled = 0))");
-        }
+    void appendPlaylistFilter(StringBuilder sql, List<String> args, String colPrefix, String playlistFilterId) {
+        KeoPlaylistDao.appendPlaylistFilter(sql, args, colPrefix, playlistFilterId);
     }
 
     // Categories queries
