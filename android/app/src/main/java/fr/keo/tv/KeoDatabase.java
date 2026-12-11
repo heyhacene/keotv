@@ -22,6 +22,8 @@ public class KeoDatabase extends SQLiteOpenHelper {
     private static final int DB_VERSION = 7;
     private static KeoDatabase instance;
 
+    private final KeoSettingsDao settingsDao = new KeoSettingsDao(this);
+
     public static synchronized KeoDatabase getInstance(Context context) {
         if (instance == null) {
             instance = new KeoDatabase(context.getApplicationContext());
@@ -2520,19 +2522,10 @@ public class KeoDatabase extends SQLiteOpenHelper {
 
     // Settings
     public String getSetting(String key, String defValue) {
-        SQLiteDatabase db = getReadableDatabase();
-        Cursor c = db.rawQuery("SELECT value FROM settings WHERE key = ?", new String[]{key});
-        String val = defValue;
-        if (c.moveToFirst()) val = c.getString(0);
-        c.close();
-        return val;
+        return settingsDao.getSetting(key, defValue);
     }
 
     public void setSetting(String key, String value) {
-        SQLiteDatabase db = getWritableDatabase();
-        ContentValues cv = new ContentValues();
-        cv.put("key", key);
-        cv.put("value", value);
-        db.insertWithOnConflict("settings", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+        settingsDao.setSetting(key, value);
     }
 }
