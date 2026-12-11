@@ -338,7 +338,7 @@ final class PlaylistDialogs {
                         Math.min(host.getResources().getDisplayMetrics().heightPixels - host.dpToPx(32), host.dpToPx(560)));
             }
         } catch (Throwable t) {
-            Log.e(MainActivity.TAG, "Failed to show playlists manager dialog", t);
+            LogSafe.e(MainActivity.TAG, "Failed to show playlists manager dialog", t);
         }
     }
 
@@ -591,7 +591,7 @@ final class PlaylistDialogs {
             });
             dlg.show();
         } catch (Throwable t) {
-            Log.e(MainActivity.TAG, "Failed to show add/edit playlist dialog", t);
+            LogSafe.e(MainActivity.TAG, "Failed to show add/edit playlist dialog", t);
         }
     }
 }

@@ -126,7 +126,7 @@ final class TmdbSearchHelper {
                             sourceItemToIndex.releaseDate,
                             sourceItemToIndex.rating
                     );
-                } catch (Exception ignored) { Log.w(MainActivity.TAG, "Non-fatal error caught", ignored); }
+                } catch (Exception ignored) { LogSafe.w(MainActivity.TAG, "Non-fatal error caught", ignored); }
             });
         }
 
@@ -169,7 +169,7 @@ final class TmdbSearchHelper {
             try {
                 int y = Integer.parseInt(dateStr.substring(0, 4));
                 if (y >= 1920 && y <= 2035) return y;
-            } catch (Exception ignored) { Log.w(MainActivity.TAG, "Non-fatal error caught", ignored); }
+            } catch (Exception ignored) { LogSafe.w(MainActivity.TAG, "Non-fatal error caught", ignored); }
         }
         return 0;
     }
@@ -184,7 +184,7 @@ final class TmdbSearchHelper {
                 if (gid == 10763 || gid == 10767 || gid == 10764) return true;
                 // 99 = Documentary
                 if (gid == 99 && !allowDocumentary) return true;
-            } catch (Exception ignored) { Log.w(MainActivity.TAG, "Non-fatal error caught", ignored); }
+            } catch (Exception ignored) { LogSafe.w(MainActivity.TAG, "Non-fatal error caught", ignored); }
         }
         return false;
     }
@@ -529,7 +529,7 @@ final class TmdbSearchHelper {
                 host.db.indexPersonForChannels(actedBatch, personName, false, true);
             }
         } catch (Exception e) {
-            Log.e(MainActivity.TAG, "enrichSearchResultsWithActorCredits error: " + e.getMessage());
+            LogSafe.e(MainActivity.TAG, "enrichSearchResultsWithActorCredits error", e);
         }
     }
 

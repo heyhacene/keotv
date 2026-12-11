@@ -353,7 +353,7 @@ public class XtreamClient {
                         db.bulkInsertChannels(vodMovies, "vod", playlistId);
                         vodCount = vodMovies.size();
                     } catch (Throwable t) {
-                        Log.e(TAG, "Erreur téléchargement VOD (Films)", t);
+                        LogSafe.e(TAG, "Erreur téléchargement VOD (Films)", t);
                         syncWarnings.append("Films non mis à jour : ").append(describeSyncError(t)).append("\n");
                     }
 
@@ -460,7 +460,7 @@ public class XtreamClient {
                         db.bulkInsertChannels(seriesList, "series", playlistId);
                         seriesCount = seriesList.size();
                     } catch (Throwable t) {
-                        Log.e(TAG, "Erreur téléchargement Séries", t);
+                        LogSafe.e(TAG, "Erreur téléchargement Séries", t);
                         syncWarnings.append("Séries non mises à jour : ").append(describeSyncError(t)).append("\n");
                     }
 
@@ -483,7 +483,8 @@ public class XtreamClient {
                     mainHandler.post(new Runnable() {
                         @Override
                         public void run() {
-                            String err = e.getMessage() != null ? e.getMessage() : e.toString();
+                            String rawErr = e.getMessage() != null ? e.getMessage() : e.toString();
+                            String err = LogSafe.redact(rawErr);
                             if (TlsTrust.isCertificateProblem(e)) {
                                 String certHost = TlsTrust.hostOf(serverUrl);
                                 if (certHost != null) err = TLS_ERROR_PREFIX + certHost + "::" + err;
@@ -527,7 +528,7 @@ public class XtreamClient {
                     mainHandler.post(new Runnable() {
                         @Override
                         public void run() {
-                            callback.onError(e.getMessage() != null ? e.getMessage() : e.toString());
+                            callback.onError(e.getMessage() != null ? LogSafe.redact(e.getMessage()) : e.getClass().getSimpleName());
                         }
                     });
                 }
@@ -572,7 +573,7 @@ public class XtreamClient {
                     mainHandler.post(new Runnable() {
                         @Override
                         public void run() {
-                            callback.onError(e.getMessage() != null ? e.getMessage() : e.toString());
+                            callback.onError(e.getMessage() != null ? LogSafe.redact(e.getMessage()) : e.getClass().getSimpleName());
                         }
                     });
                 }
@@ -584,7 +585,7 @@ public class XtreamClient {
         if (t instanceof java.net.SocketTimeoutException) return "le serveur a mis trop de temps à répondre";
         if (t instanceof OutOfMemoryError) return "mémoire insuffisante sur cet appareil";
         String m = t.getMessage();
-        return (m != null && !m.isEmpty()) ? m : t.getClass().getSimpleName();
+        return (m != null && !m.isEmpty()) ? LogSafe.redact(m) : t.getClass().getSimpleName();
     }
 
     private void postProgress(final SyncCallback callback, final String message) {
@@ -615,7 +616,7 @@ public class XtreamClient {
                 }
             }
         } catch (Throwable t) {
-            Log.w(TAG, "Erreur parsing JSON list", t);
+            LogSafe.w(TAG, "Erreur parsing JSON list", t);
         }
 
         return list;
@@ -931,7 +932,7 @@ public class XtreamClient {
                 }
             }
         } catch (Exception e) {
-            Log.w("KeoTV/XtreamClient", "Échec du parsing JSON EPG", e);
+            LogSafe.w("KeoTV/XtreamClient", "Échec du parsing JSON EPG", e);
         }
         return list;
     }
@@ -964,7 +965,7 @@ public class XtreamClient {
                         merged.put(key, p);
                     }
                 } catch (Exception e) {
-                    Log.w("KeoTV/XtreamClient", "Échec récupération EPG historique (get_simple_data_table)", e);
+                    LogSafe.w("KeoTV/XtreamClient", "Échec récupération EPG historique (get_simple_data_table)", e);
                 }
 
                 // 2. Fallback: If no past programs from get_simple_data_table, try full get_epg
@@ -981,7 +982,7 @@ public class XtreamClient {
                             merged.put(key, p);
                         }
                     } catch (Exception e) {
-                        Log.w("KeoTV/XtreamClient", "Échec récupération EPG complet (get_epg)", e);
+                        LogSafe.w("KeoTV/XtreamClient", "Échec récupération EPG complet (get_epg)", e);
                     }
                 }
 
@@ -997,7 +998,7 @@ public class XtreamClient {
                         }
                     }
                 } catch (Exception e) {
-                    Log.w("KeoTV/XtreamClient", "Échec récupération EPG court (get_short_epg)", e);
+                    LogSafe.w("KeoTV/XtreamClient", "Échec récupération EPG court (get_short_epg)", e);
                 }
 
                 // 4. If channel has catchup/archive enabled, ensure past programs exist even if provider EPG lacks descriptions
@@ -1070,7 +1071,7 @@ public class XtreamClient {
                 });
             } catch (Exception e) {
                 new Handler(Looper.getMainLooper()).post(() -> {
-                    if (callback != null) callback.onError(e.getMessage());
+                    if (callback != null) callback.onError(LogSafe.redact(e.getMessage()));
                 });
             }
         });
@@ -1253,7 +1254,7 @@ public class XtreamClient {
                 });
             } catch (Exception e) {
                 new Handler(Looper.getMainLooper()).post(() -> {
-                    if (callback != null) callback.onError(e.getMessage());
+                    if (callback != null) callback.onError(LogSafe.redact(e.getMessage()));
                 });
             }
         });
@@ -1414,7 +1415,7 @@ public class XtreamClient {
                         }
                     }
                 } catch (Exception e) {
-                    Log.w(TAG, "get_simple_data_table failed: " + e.getMessage());
+                    LogSafe.w(TAG, "get_simple_data_table failed", e);
                 }
 
                 // Count distinct calendar days already covered
@@ -1440,7 +1441,7 @@ public class XtreamClient {
                             }
                         }
                     } catch (Exception e) {
-                        Log.w(TAG, "get_epg catchup fallback failed: " + e.getMessage());
+                        LogSafe.w(TAG, "get_epg catchup fallback failed", e);
                     }
                 }
 
@@ -1458,7 +1459,7 @@ public class XtreamClient {
                             }
                         }
                     } catch (Exception e) {
-                        Log.w(TAG, "get_short_epg catchup fallback failed: " + e.getMessage());
+                        LogSafe.w(TAG, "get_short_epg catchup fallback failed", e);
                     }
                 }
 
@@ -1468,7 +1469,7 @@ public class XtreamClient {
                 });
             } catch (Exception e) {
                 new Handler(Looper.getMainLooper()).post(() -> {
-                    if (callback != null) callback.onError(e.getMessage());
+                    if (callback != null) callback.onError(LogSafe.redact(e.getMessage()));
                 });
             }
         });

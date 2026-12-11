@@ -1309,7 +1309,7 @@ public class PlayerActivity extends AppCompatActivity {
                     .setId("keotv_session_" + System.currentTimeMillis())
                     .build();
         } catch (Exception e) {
-            android.util.Log.w("KeoTV/PlayerActivity", "Échec création MediaSession", e);
+            LogSafe.w("KeoTV/PlayerActivity", "Échec création MediaSession", e);
         }
 
         List<MediaItem> items = new ArrayList<>();
@@ -1533,7 +1533,7 @@ public class PlayerActivity extends AppCompatActivity {
                 return pos;
             }
         } catch (Exception e) {
-            android.util.Log.w("KeoTV/PlayerActivity", "Échec lecture position VOD enregistrée", e);
+            LogSafe.w("KeoTV/PlayerActivity", "Échec lecture position VOD enregistrée", e);
         }
         return 0L;
     }
@@ -1549,7 +1549,7 @@ public class PlayerActivity extends AppCompatActivity {
                 prefs.edit().putString(KEY_POSITIONS_JSON, root.toString()).apply();
             }
         } catch (Exception e) {
-            android.util.Log.w("KeoTV/PlayerActivity", "Échec suppression position VOD enregistrée", e);
+            LogSafe.w("KeoTV/PlayerActivity", "Échec suppression position VOD enregistrée", e);
         }
     }
 
@@ -1606,7 +1606,7 @@ public class PlayerActivity extends AppCompatActivity {
             prefs.edit().putString(KEY_POSITIONS_JSON, root.toString()).apply();
             lastSavedPositionAtMs = now;
         } catch (Exception e) {
-            android.util.Log.w("KeoTV/PlayerActivity", "Échec sauvegarde position VOD", e);
+            LogSafe.w("KeoTV/PlayerActivity", "Échec sauvegarde position VOD", e);
         }
     }
 
@@ -2086,7 +2086,7 @@ public class PlayerActivity extends AppCompatActivity {
                     }
                 }
             } catch (Exception e) {
-                android.util.Log.w("KeoTV/PlayerActivity", "Échec récupération EPG dynamique lecteur", e);
+                LogSafe.w("KeoTV/PlayerActivity", "Échec récupération EPG dynamique lecteur", e);
             }
         });
     }
@@ -2295,7 +2295,7 @@ public class PlayerActivity extends AppCompatActivity {
                 details += " (trop de connexions simultanées)";
             }
         } else if (cause != null && cause.getMessage() != null) {
-            details += " - " + cause.getMessage();
+            details += " - " + LogSafe.redact(cause.getMessage());
         }
         errorView.setText(getString(R.string.player_err_title) + "\n" + details + "\n\n" + getString(R.string.player_err_retry_hint));
         errorView.setVisibility(View.VISIBLE);
@@ -2776,7 +2776,7 @@ public class PlayerActivity extends AppCompatActivity {
                 }
             });
         } catch (Exception e) {
-            android.util.Log.w("KeoTV/PlayerActivity", "Échec mise à jour des libellés audio/sous-titres", e);
+            LogSafe.w("KeoTV/PlayerActivity", "Échec mise à jour des libellés audio/sous-titres", e);
         }
     }
 

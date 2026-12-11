@@ -132,7 +132,7 @@ public final class TlsTrust {
                 }
             };
         } catch (Exception e) {
-            Log.e(TAG, "Initialisation TLS ciblée impossible : " + e.getMessage());
+            LogSafe.e(TAG, "Initialisation TLS ciblée impossible", e);
         }
     }
 

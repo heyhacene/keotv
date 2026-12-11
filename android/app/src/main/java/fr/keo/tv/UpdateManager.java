@@ -174,7 +174,7 @@ public class UpdateManager {
                                             .show();
                                 }
                             } catch (Throwable t) {
-                                Log.e(TAG, "Error displaying update dialog", t);
+                                LogSafe.e(TAG, "Error displaying update dialog", t);
                             }
                         }
                     });
@@ -185,7 +185,7 @@ public class UpdateManager {
                             @Override
                             public void run() {
                                 if (isActivitySafe(context)) {
-                                    Toast.makeText(context, context.getString(R.string.ota_check_error, e.getMessage()), Toast.LENGTH_LONG).show();
+                                    Toast.makeText(context, context.getString(R.string.ota_check_error, LogSafe.redact(e.getMessage())), Toast.LENGTH_LONG).show();
                                 }
                             }
                         });
@@ -232,7 +232,7 @@ public class UpdateManager {
                     .setNegativeButton(context.getString(R.string.ota_later_btn), null)
                     .show();
         } catch (Throwable t) {
-            Log.e(TAG, "showUpdateAvailableDialog failed", t);
+            LogSafe.e(TAG, "showUpdateAvailableDialog failed", t);
         }
     }
 
@@ -317,7 +317,7 @@ public class UpdateManager {
         try {
             progress.show();
         } catch (Throwable t) {
-            Log.e(TAG, "Failed to show progress dialog", t);
+            LogSafe.e(TAG, "Failed to show progress dialog", t);
         }
 
         executor.execute(new Runnable() {
@@ -403,7 +403,7 @@ public class UpdateManager {
                             } catch (Throwable ignored) {}
 
                             if (isActivitySafe(context)) {
-                                Toast.makeText(context, context.getString(R.string.ota_dl_error, e.getMessage()), Toast.LENGTH_LONG).show();
+                                Toast.makeText(context, context.getString(R.string.ota_dl_error, LogSafe.redact(e.getMessage())), Toast.LENGTH_LONG).show();
                             }
                         }
                     });
@@ -444,7 +444,7 @@ public class UpdateManager {
                             .setNegativeButton(context.getString(R.string.btn_cancel), null)
                             .show();
                 } catch (Throwable t) {
-                    Log.e(TAG, "Failed to show permission dialog", t);
+                    LogSafe.e(TAG, "Failed to show permission dialog", t);
                 }
                 return;
             }
@@ -458,7 +458,7 @@ public class UpdateManager {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             context.startActivity(intent);
         } catch (Exception e) {
-            postToast(context, "Impossible de lancer l'installateur : " + e.getMessage());
+            postToast(context, "Impossible de lancer l'installateur : " + LogSafe.redact(e.getMessage()));
         }
     }
 

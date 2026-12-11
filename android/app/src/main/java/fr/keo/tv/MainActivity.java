@@ -272,15 +272,15 @@ public class MainActivity extends AppCompatActivity {
 
         // Global crash protector to avoid silent exits on Android TV & phone
         Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
-            Log.e(TAG, "FATAL CRASH on thread " + thread.getName(), throwable);
+            LogSafe.e(TAG, "FATAL CRASH on thread " + thread.getName(), throwable);
             try {
                 File crashLog = new File(getFilesDir(), "crash.log");
-                FileWriter fw = new FileWriter(crashLog, false);
-                PrintWriter pw = new PrintWriter(fw);
-                throwable.printStackTrace(pw);
-                pw.flush();
-                pw.close();
-            } catch (Exception ignored) { Log.w(TAG, "Non-fatal error caught", ignored); }
+                try (FileWriter fw = new FileWriter(crashLog, false);
+                     PrintWriter pw = new PrintWriter(fw)) {
+                    pw.print(LogSafe.formatThrowable(throwable, true));
+                    pw.flush();
+                }
+            } catch (Exception ignored) { LogSafe.w(TAG, "Non-fatal error caught", ignored); }
         });
 
         try {
@@ -322,7 +322,7 @@ public class MainActivity extends AppCompatActivity {
                         showCloudSyncDialog();
                     }
                 } catch (Throwable t) {
-                    Log.e(TAG, "Error in post-launch playlist check", t);
+                    LogSafe.e(TAG, "Error in post-launch playlist check", t);
                 }
             });
 
@@ -332,13 +332,13 @@ public class MainActivity extends AppCompatActivity {
                 try {
                     UpdateManager.checkForUpdates(MainActivity.this, false);
                 } catch (Throwable t) {
-                    Log.e(TAG, "Error in background update check", t);
+                    LogSafe.e(TAG, "Error in background update check", t);
                 }
             }, 3500);
 
         } catch (Throwable t) {
-            Log.e(TAG, "Fatal error during MainActivity onCreate", t);
-            Toast.makeText(this, "Démarrage KeoTV : " + t.getMessage(), Toast.LENGTH_LONG).show();
+            LogSafe.e(TAG, "Fatal error during MainActivity onCreate", t);
+            Toast.makeText(this, "Démarrage KeoTV : " + LogSafe.redact(t.getMessage()), Toast.LENGTH_LONG).show();
         }
     }
 
@@ -1257,7 +1257,7 @@ public class MainActivity extends AppCompatActivity {
                     lastValidFocusZone = newZone;
                 }
             });
-        } catch (Exception ignored) { Log.w(TAG, "Non-fatal error caught", ignored); }
+        } catch (Exception ignored) { LogSafe.w(TAG, "Non-fatal error caught", ignored); }
     }
 
     private void restoreFocusToZone(String zone) {
@@ -1688,7 +1688,7 @@ public class MainActivity extends AppCompatActivity {
                         tvVodHeroDuration.setText(" • " + (hours > 0 ? hours + "h " : "") + mins + "m");
                         tvVodHeroDuration.setVisibility(View.VISIBLE);
                     }
-                } catch (Exception ignored) { Log.w(TAG, "Non-fatal error caught", ignored); }
+                } catch (Exception ignored) { LogSafe.w(TAG, "Non-fatal error caught", ignored); }
             }
             if (info.has("plot") && !info.get("plot").isJsonNull() && tvVodHeroPlot != null) {
                 String p = info.get("plot").getAsString().trim();
@@ -1714,7 +1714,7 @@ public class MainActivity extends AppCompatActivity {
                     item.director = d;
                 }
             }
-        } catch (Throwable ignored) { Log.w(TAG, "Non-fatal error caught", ignored); }
+        } catch (Throwable ignored) { LogSafe.w(TAG, "Non-fatal error caught", ignored); }
     }
 
     KeoDatabase.CategoryItem pendingCategoryToLoad = null;
@@ -1848,7 +1848,7 @@ public class MainActivity extends AppCompatActivity {
                     channelsList = db.getChannelsByGroup(cat.id);
                 }
             } catch (Throwable t) {
-                Log.e(TAG, "Error querying channels for category: " + cat.id, t);
+                LogSafe.e(TAG, "Error querying channels for category: " + cat.id, t);
             }
 
             final List<KeoDatabase.ChannelItem> channels = (channelsList != null) ? channelsList : new ArrayList<>();
@@ -2494,7 +2494,7 @@ public class MainActivity extends AppCompatActivity {
                 }, 5000);
             }
         } catch (Throwable t) {
-            Log.e(TAG, "Auto-sync check failed", t);
+            LogSafe.e(TAG, "Auto-sync check failed", t);
         }
     }
 

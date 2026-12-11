@@ -63,7 +63,7 @@ public final class SecureVault {
             return ENC_PREFIX + encodeBase64NoWrap(combined);
         } catch (Exception e) {
             keystoreUnavailable = true;
-            Log.e(TAG, "Erreur chiffrement Keystore: " + e.getMessage());
+            LogSafe.e(TAG, "Erreur chiffrement Keystore", e);
             return plaintext;
         }
     }
@@ -86,7 +86,7 @@ public final class SecureVault {
             byte[] plain = cipher.doFinal(ciphertext);
             return new String(plain, StandardCharsets.UTF_8);
         } catch (Exception e) {
-            Log.w(TAG, "Déchiffrement impossible: " + e.getMessage());
+            LogSafe.w(TAG, "Déchiffrement impossible", e);
             return "";
         }
     }

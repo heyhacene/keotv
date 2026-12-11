@@ -328,11 +328,12 @@ public final class M3uClient {
                     if (callback != null) callback.onSuccess(liveCnt, vodCnt, 0);
                 });
             } catch (final Exception e) {
-                Log.e(TAG, "M3U sync error: " + e.getMessage());
+                LogSafe.e(TAG, "M3U sync error", e);
                 final String hostHint = TlsTrust.hostOf(rawUrl);
                 mainHandler.post(() -> {
                     if (callback == null) return;
-                    String err = e.getMessage() != null ? e.getMessage() : e.toString();
+                    String rawErr = e.getMessage() != null ? e.getMessage() : e.toString();
+                    String err = LogSafe.redact(rawErr);
                     if (TlsTrust.isCertificateProblem(e) && hostHint != null) {
                         err = XtreamClient.TLS_ERROR_PREFIX + hostHint + "::" + err;
                     }
@@ -431,7 +432,7 @@ public final class M3uClient {
                 dispatchXmltvMatch(parsed.get(keyLower), mainHandler, callback);
             } catch (Exception e) {
                 mainHandler.post(() -> {
-                    if (callback != null) callback.onError(e.getMessage() != null ? e.getMessage() : "Erreur XMLTV");
+                    if (callback != null) callback.onError(e.getMessage() != null ? LogSafe.redact(e.getMessage()) : "Erreur XMLTV");
                 });
             }
         });
