@@ -154,15 +154,16 @@ public class PlayerActivity extends AppCompatActivity {
 
     Player.Listener playerListener;
     PlayerView playerView;
-    private LinearLayout osdContainer;
+    LinearLayout osdContainer;
     final PlayerPositionController positionController = new PlayerPositionController(this);
     final PlayerErrorRetryController errorRetryController = new PlayerErrorRetryController(this);
     final PlayerTrackController trackController = new PlayerTrackController(this);
     final PlayerZappingController zappingController = new PlayerZappingController(this);
     final PlayerRemoteController remoteController = new PlayerRemoteController(this);
+    private final PlayerOsdViews osdViews = new PlayerOsdViews(this);
     TextView badgeView;
     TextView titleView;
-    private TextView indexView;
+    TextView indexView;
     TextView errorView;
     boolean isLive = true;
     boolean isReplayCascade = false;
@@ -385,22 +386,21 @@ public class PlayerActivity extends AppCompatActivity {
     TextView btnExit;
 
     // Center Controls (Play/Pause, Rewind, Forward in middle of screen)
-    private LinearLayout centerControlsCard;
+    LinearLayout centerControlsCard;
     TextView btnCenterRew;
     TextView btnCenterPlayPause;
     TextView btnCenterFwd;
 
     // Bottom Container: Timecode scrubber row + options row below it
-    private LinearLayout bottomControlsContainer;
-    private LinearLayout timeScrubberLayout;
-    private TextView tvCurrentTime;
-    private SeekBar timeSeekBar;
-    private TextView tvTotalTime;
-    private boolean isUserSeeking = false;
+    LinearLayout bottomControlsContainer;
+    LinearLayout timeScrubberLayout;
+    TextView tvCurrentTime;
+    SeekBar timeSeekBar;
+    TextView tvTotalTime;
 
     // Bottom Options Bar (Options ONLY: Audio, Subtitles, Format, etc. - no duplicate transport buttons)
-    private HorizontalScrollView bottomOptionsHsv;
-    private LinearLayout bottomOptions;
+    HorizontalScrollView bottomOptionsHsv;
+    LinearLayout bottomOptions;
     TextView btnAudioTrack;
     TextView btnSubtitles;
     TextView btnAspectRatio;
@@ -408,128 +408,20 @@ public class PlayerActivity extends AppCompatActivity {
     TextView btnRotate;
 
     // Center Feedback Toast Card for Zapping & Options
-    private LinearLayout zapFeedbackCard;
-    private TextView zapFeedbackTitle;
-    private TextView zapFeedbackSub;
-    private final Handler zapHandler = new Handler(Looper.getMainLooper());
+    LinearLayout zapFeedbackCard;
+    TextView zapFeedbackTitle;
+    TextView zapFeedbackSub;
 
-    private ProgressBar loadingProgressBar;
+    ProgressBar loadingProgressBar;
 
     final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private final Handler osdHandler = new Handler(Looper.getMainLooper());
-
-    private final Runnable hideOsdRunnable = new Runnable() {
-        @Override
-        public void run() {
-            // When paused or seeking, keep controls visible
-            if (player != null && !player.isPlaying()) return;
-            if (isUserSeeking) return;
-
-            if (osdContainer != null) {
-                osdContainer.animate()
-                        .alpha(0f)
-                        .setDuration(300)
-                        .withEndAction(() -> {
-                            if (osdContainer != null) osdContainer.setVisibility(View.GONE);
-                        });
-            }
-            if (centerControlsCard != null) {
-                centerControlsCard.animate()
-                        .alpha(0f)
-                        .scaleX(0.92f)
-                        .scaleY(0.92f)
-                        .setDuration(300)
-                        .withEndAction(() -> {
-                            if (centerControlsCard != null) centerControlsCard.setVisibility(View.GONE);
-                        });
-            }
-            if (bottomControlsContainer != null) {
-                bottomControlsContainer.animate()
-                        .alpha(0f)
-                        .setDuration(300)
-                        .withEndAction(() -> {
-                            if (bottomControlsContainer != null) bottomControlsContainer.setVisibility(View.GONE);
-                        });
-            }
-            if (epgOverlayCard != null) {
-                float targetTranslationY = "top".equalsIgnoreCase(pendingEpgOverlayPosition) ? -dp(8) : dp(8);
-                epgOverlayCard.animate()
-                        .alpha(0f)
-                        .translationY(targetTranslationY)
-                        .setDuration(250)
-                        .withEndAction(() -> {
-                            if (epgOverlayCard != null) epgOverlayCard.setVisibility(View.GONE);
-                        });
-            }
-        }
-    };
-
-    private final Runnable hideZapRunnable = new Runnable() {
-        @Override
-        public void run() {
-            if (zapFeedbackCard != null) {
-                zapFeedbackCard.animate().alpha(0f).scaleX(0.9f).scaleY(0.9f).setDuration(250)
-                        .withEndAction(() -> {
-                            if (zapFeedbackCard != null) zapFeedbackCard.setVisibility(View.GONE);
-                        });
-            }
-        }
-    };
 
     void updateTimelineProgress() {
-        if (player == null || isLive || isUserSeeking || timeSeekBar == null) return;
-        long pos = player.getCurrentPosition();
-        long dur = player.getDuration();
-        if (dur > 0 && dur != C.TIME_UNSET) {
-            timeSeekBar.setMax((int) (dur / 1000));
-            timeSeekBar.setProgress((int) (pos / 1000));
-            if (tvCurrentTime != null) tvCurrentTime.setText(formatTimeMs(pos));
-            if (tvTotalTime != null) tvTotalTime.setText(formatTimeMs(dur));
-        }
+        osdViews.updateTimelineProgress();
     }
 
     int dp(int value) {
-        return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
-    }
-
-    private TextView createOsdButton(String text, View.OnClickListener listener) {
-        TextView btn = new TextView(this);
-        btn.setText(text);
-        btn.setTextColor(Color.WHITE);
-        btn.setTextSize(12f);
-        btn.setTypeface(Typeface.DEFAULT_BOLD);
-        btn.setPadding(dp(14), dp(8), dp(14), dp(8));
-        btn.setFocusable(true);
-        btn.setFocusableInTouchMode(true);
-        btn.setGravity(Gravity.CENTER);
-
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.parseColor("#CC1E293B"));
-        bg.setCornerRadius(dp(12));
-        bg.setStroke(dp(1), Color.parseColor("#334155"));
-        btn.setBackground(bg);
-
-        btn.setOnClickListener(v -> {
-            showOsd();
-            listener.onClick(v);
-        });
-
-        btn.setOnFocusChangeListener((v, hasFocus) -> {
-            GradientDrawable d = (GradientDrawable) btn.getBackground();
-            if (hasFocus) {
-                d.setColor(Color.parseColor("#FF0284C7"));
-                d.setStroke(dp(2), Color.WHITE);
-                btn.setScaleX(1.05f);
-                btn.setScaleY(1.05f);
-            } else {
-                d.setColor(Color.parseColor("#CC1E293B"));
-                d.setStroke(dp(1), Color.parseColor("#334155"));
-                btn.setScaleX(1.0f);
-                btn.setScaleY(1.0f);
-            }
-        });
-
-        return btn;
+        return osdViews.dp(value);
     }
 
     @Override
@@ -564,767 +456,7 @@ public class PlayerActivity extends AppCompatActivity {
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR);
         }
 
-        FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(Color.BLACK);
-
-        playerView = new PlayerView(this);
-        playerView.setUseController(false);
-        root.addView(playerView, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        // Modern On-Screen Display (OSD) top banner with gradient
-        osdContainer = new LinearLayout(this);
-        osdContainer.setOrientation(LinearLayout.HORIZONTAL);
-        osdContainer.setGravity(Gravity.CENTER_VERTICAL);
-        osdContainer.setPadding(dp(24), dp(16), dp(24), dp(16));
-
-        GradientDrawable osdBg = new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{Color.parseColor("#E6090D16"), Color.parseColor("#99090D16"), Color.TRANSPARENT}
-        );
-        osdContainer.setBackground(osdBg);
-
-        // Badge indicator
-        badgeView = new TextView(this);
-        badgeView.setText(getString(isLive ? R.string.badge_live : (pendingSeriesId != null && !pendingSeriesId.isEmpty() ? R.string.badge_series : R.string.badge_vod)));
-        badgeView.setTextColor(Color.parseColor("#38BDF8"));
-        badgeView.setTextSize(11f);
-        badgeView.setTypeface(Typeface.DEFAULT_BOLD);
-        badgeView.setPadding(dp(10), dp(4), dp(10), dp(4));
-        GradientDrawable badgeBg = new GradientDrawable();
-        badgeBg.setColor(Color.parseColor("#2638BDF8"));
-        badgeBg.setCornerRadius(dp(8));
-        badgeBg.setStroke(dp(1), Color.parseColor("#4D38BDF8"));
-        badgeView.setBackground(badgeBg);
-        osdContainer.addView(badgeView);
-
-        // Title text
-        titleView = new TextView(this);
-        titleView.setTextColor(Color.WHITE);
-        titleView.setTextSize(18f);
-        titleView.setTypeface(Typeface.DEFAULT_BOLD);
-        titleView.setShadowLayer(8f, 0f, 0f, Color.BLACK);
-        titleView.setPadding(dp(14), 0, dp(14), 0);
-        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f);
-        osdContainer.addView(titleView, titleParams);
-
-        // Channel index counter
-        indexView = new TextView(this);
-        indexView.setTextColor(Color.parseColor("#94A3B8"));
-        indexView.setTextSize(13f);
-        indexView.setTypeface(Typeface.MONOSPACE);
-        osdContainer.addView(indexView);
-
-        // Tactile Close Button (Back to TV Guide on mobile and TV)
-        btnExit = createOsdButton("✕  Fermer", v -> finish());
-        LinearLayout.LayoutParams exitParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        exitParams.setMarginStart(dp(14));
-        btnExit.setLayoutParams(exitParams);
-        osdContainer.addView(btnExit);
-
-        root.addView(osdContainer, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
-
-        // Rich EPG info overlay card (semi-transparent glass, shows current & next program on TV/Mobile without interrupting stream)
-        epgOverlayCard = new LinearLayout(this);
-        epgOverlayCard.setOrientation(LinearLayout.VERTICAL);
-        epgOverlayCard.setPadding(dp(16), dp(10), dp(16), dp(10));
-        GradientDrawable epgCardBg = new GradientDrawable();
-        epgCardBg.setColor(Color.parseColor("#73090E17")); // sleek translucent dark glass (45% opacity)
-        epgCardBg.setCornerRadius(dp(14));
-        epgCardBg.setStroke(dp(1), Color.parseColor("#3338BDF8"));
-        epgOverlayCard.setBackground(epgCardBg);
-        epgOverlayCard.setVisibility(View.GONE);
-
-        // Header: Now Playing badge + Time
-        LinearLayout epgHeaderRow = new LinearLayout(this);
-        epgHeaderRow.setOrientation(LinearLayout.HORIZONTAL);
-        epgHeaderRow.setGravity(Gravity.CENTER_VERTICAL);
-
-        TextView epgNowBadge = new TextView(this);
-        epgNowBadge.setText("EN CE MOMENT");
-        epgNowBadge.setTextColor(Color.parseColor("#38BDF8"));
-        epgNowBadge.setTextSize(10f);
-        epgNowBadge.setTypeface(Typeface.DEFAULT_BOLD);
-        epgNowBadge.setPadding(dp(8), dp(3), dp(8), dp(3));
-        GradientDrawable nowBg = new GradientDrawable();
-        nowBg.setColor(Color.parseColor("#2638BDF8"));
-        nowBg.setCornerRadius(dp(6));
-        epgNowBadge.setBackground(nowBg);
-        epgHeaderRow.addView(epgNowBadge);
-
-        epgNowTime = new TextView(this);
-        epgNowTime.setTextColor(Color.parseColor("#94A3B8"));
-        epgNowTime.setTextSize(11f);
-        epgNowTime.setTypeface(Typeface.MONOSPACE);
-        epgNowTime.setPadding(dp(10), 0, 0, 0);
-        epgHeaderRow.addView(epgNowTime);
-        epgOverlayCard.addView(epgHeaderRow);
-
-        // Current program title
-        epgNowTitle = new TextView(this);
-        epgNowTitle.setTextColor(Color.WHITE);
-        epgNowTitle.setTextSize(15f);
-        epgNowTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        epgNowTitle.setPadding(0, dp(6), 0, dp(4));
-        epgNowTitle.setMaxLines(2);
-        epgNowTitle.setEllipsize(TextUtils.TruncateAt.END);
-        epgOverlayCard.addView(epgNowTitle);
-
-        // Current program description
-        epgNowDesc = new TextView(this);
-        epgNowDesc.setTextColor(Color.parseColor("#CBD5E1"));
-        epgNowDesc.setTextSize(12f);
-        epgNowDesc.setMaxLines(2);
-        epgNowDesc.setEllipsize(TextUtils.TruncateAt.END);
-        epgNowDesc.setPadding(0, 0, 0, dp(6));
-        epgOverlayCard.addView(epgNowDesc);
-
-        // Next program summary row
-        epgNextTitle = new TextView(this);
-        epgNextTitle.setTextColor(Color.parseColor("#94A3B8"));
-        epgNextTitle.setTextSize(11f);
-        epgNextTitle.setMaxLines(1);
-        epgNextTitle.setEllipsize(TextUtils.TruncateAt.END);
-        epgOverlayCard.addView(epgNextTitle);
-
-        boolean isTopOverlay = "top".equalsIgnoreCase(pendingEpgOverlayPosition);
-        int screenWidthDp = getResources().getConfiguration().screenWidthDp;
-        int cardWidth = (screenWidthDp < 560) ? ViewGroup.LayoutParams.MATCH_PARENT : dp(480);
-
-        FrameLayout.LayoutParams epgCardLp;
-        if (isTopOverlay) {
-            epgCardLp = new FrameLayout.LayoutParams(
-                    cardWidth, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START);
-            epgCardLp.setMargins(dp(16), dp(72), dp(16), 0);
-        } else {
-            epgCardLp = new FrameLayout.LayoutParams(
-                    cardWidth, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.START);
-            epgCardLp.setMargins(dp(16), 0, dp(16), dp(84));
-        }
-        root.addView(epgOverlayCard, epgCardLp);
-
-        // Skip intro button (Strictly Series episodes only, bottom right, auto-hides after 7s)
-        skipIntroBtn = new TextView(this);
-        skipIntroBtn.setText(getString(R.string.player_skip_intro));
-        skipIntroBtn.setTextColor(Color.WHITE);
-        skipIntroBtn.setTextSize(14f);
-        skipIntroBtn.setTypeface(Typeface.DEFAULT_BOLD);
-        skipIntroBtn.setPadding(dp(20), dp(10), dp(20), dp(10));
-        skipIntroBtn.setFocusable(true);
-        skipIntroBtn.setFocusableInTouchMode(true);
-
-        GradientDrawable skipIntroBg = new GradientDrawable();
-        skipIntroBg.setColor(Color.parseColor("#E60F172A"));
-        skipIntroBg.setCornerRadius(dp(16));
-        skipIntroBg.setStroke(dp(2), Color.parseColor("#38BDF8"));
-        skipIntroBtn.setBackground(skipIntroBg);
-        skipIntroBtn.setVisibility(View.GONE);
-        skipIntroBtn.setOnClickListener(v -> positionController.performSkipIntro());
-        skipIntroBtn.setOnFocusChangeListener((v, hasFocus) -> {
-            GradientDrawable bg = (GradientDrawable) skipIntroBtn.getBackground();
-            if (hasFocus) {
-                bg.setColor(Color.parseColor("#FF0284C7"));
-                bg.setStroke(dp(2), Color.WHITE);
-                skipIntroBtn.setScaleX(1.06f);
-                skipIntroBtn.setScaleY(1.06f);
-            } else {
-                bg.setColor(Color.parseColor("#E60F172A"));
-                bg.setStroke(dp(2), Color.parseColor("#38BDF8"));
-                skipIntroBtn.setScaleX(1.0f);
-                skipIntroBtn.setScaleY(1.0f);
-            }
-        });
-
-        FrameLayout.LayoutParams skipParams = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM | Gravity.END);
-        skipParams.setMargins(0, 0, dp(32), dp(64));
-        root.addView(skipIntroBtn, skipParams);
-
-        // Next Episode countdown card (bottom right)
-        nextEpisodeCard = new LinearLayout(this);
-        nextEpisodeCard.setOrientation(LinearLayout.VERTICAL);
-        nextEpisodeCard.setPadding(dp(24), dp(18), dp(24), dp(18));
-        nextEpisodeCard.setVisibility(View.GONE);
-
-        GradientDrawable cardBg = new GradientDrawable();
-        cardBg.setColor(Color.parseColor("#F20F172A"));
-        cardBg.setCornerRadius(dp(16));
-        cardBg.setStroke(dp(2), Color.parseColor("#0284C7"));
-        nextEpisodeCard.setBackground(cardBg);
-
-        // Header: Countdown
-        nextCountdownText = new TextView(this);
-        nextCountdownText.setText("ÉPISODE SUIVANT DANS 10s...");
-        nextCountdownText.setTextColor(Color.parseColor("#38BDF8"));
-        nextCountdownText.setTextSize(12f);
-        nextCountdownText.setTypeface(Typeface.DEFAULT_BOLD);
-        nextEpisodeCard.addView(nextCountdownText);
-
-        // Next Episode Title
-        nextEpisodeTitleText = new TextView(this);
-        nextEpisodeTitleText.setTextColor(Color.WHITE);
-        nextEpisodeTitleText.setTextSize(16f);
-        nextEpisodeTitleText.setTypeface(Typeface.DEFAULT_BOLD);
-        nextEpisodeTitleText.setMaxLines(2);
-        nextEpisodeTitleText.setEllipsize(TextUtils.TruncateAt.END);
-        nextEpisodeTitleText.setPadding(0, dp(6), 0, dp(14));
-        nextEpisodeCard.addView(nextEpisodeTitleText);
-
-        // Buttons row
-        LinearLayout btnRow = new LinearLayout(this);
-        btnRow.setOrientation(LinearLayout.HORIZONTAL);
-
-        btnPlayNextNow = new TextView(this);
-        btnPlayNextNow.setText("▶  Lancer maintenant");
-        btnPlayNextNow.setTextColor(Color.WHITE);
-        btnPlayNextNow.setTextSize(13f);
-        btnPlayNextNow.setTypeface(Typeface.DEFAULT_BOLD);
-        btnPlayNextNow.setPadding(dp(16), dp(10), dp(16), dp(10));
-        btnPlayNextNow.setFocusable(true);
-        btnPlayNextNow.setFocusableInTouchMode(true);
-        GradientDrawable playBg = new GradientDrawable();
-        playBg.setColor(Color.parseColor("#0284C7"));
-        playBg.setCornerRadius(dp(10));
-        btnPlayNextNow.setBackground(playBg);
-        btnPlayNextNow.setOnClickListener(v -> positionController.launchNextEpisode());
-        btnPlayNextNow.setOnFocusChangeListener((v, hasFocus) -> {
-            GradientDrawable bg = (GradientDrawable) btnPlayNextNow.getBackground();
-            if (hasFocus) {
-                bg.setStroke(dp(2), Color.WHITE);
-                btnPlayNextNow.setScaleX(1.05f);
-                btnPlayNextNow.setScaleY(1.05f);
-            } else {
-                bg.setStroke(0, Color.TRANSPARENT);
-                btnPlayNextNow.setScaleX(1.0f);
-                btnPlayNextNow.setScaleY(1.0f);
-            }
-        });
-        btnRow.addView(btnPlayNextNow);
-
-        btnCancelNext = new TextView(this);
-        btnCancelNext.setText("✕  Rester ici");
-        btnCancelNext.setTextColor(Color.parseColor("#CBD5E1"));
-        btnCancelNext.setTextSize(13f);
-        btnCancelNext.setTypeface(Typeface.DEFAULT_BOLD);
-        btnCancelNext.setPadding(dp(16), dp(10), dp(16), dp(10));
-        btnCancelNext.setFocusable(true);
-        btnCancelNext.setFocusableInTouchMode(true);
-        GradientDrawable cancelBg = new GradientDrawable();
-        cancelBg.setColor(Color.parseColor("#334155"));
-        cancelBg.setCornerRadius(dp(10));
-        btnCancelNext.setBackground(cancelBg);
-        LinearLayout.LayoutParams cancelParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        cancelParams.setMarginStart(dp(14));
-        btnCancelNext.setLayoutParams(cancelParams);
-        btnCancelNext.setOnClickListener(v -> positionController.dismissNextEpisodeCountdown());
-        btnCancelNext.setOnFocusChangeListener((v, hasFocus) -> {
-            GradientDrawable bg = (GradientDrawable) btnCancelNext.getBackground();
-            if (hasFocus) {
-                bg.setStroke(dp(2), Color.WHITE);
-                btnCancelNext.setScaleX(1.05f);
-                btnCancelNext.setScaleY(1.05f);
-            } else {
-                bg.setStroke(0, Color.TRANSPARENT);
-                btnCancelNext.setScaleX(1.0f);
-                btnCancelNext.setScaleY(1.0f);
-            }
-        });
-        btnRow.addView(btnCancelNext);
-
-        nextEpisodeCard.addView(btnRow);
-
-        FrameLayout.LayoutParams cardParams = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM | Gravity.END);
-        cardParams.setMargins(0, 0, dp(32), dp(80));
-        root.addView(nextEpisodeCard, cardParams);
-
-        // --- 1. CENTER PLAYBACK CONTROLS (Rewind, Play/Pause, Forward in middle of screen) ---
-        centerControlsCard = new LinearLayout(this);
-        centerControlsCard.setOrientation(LinearLayout.HORIZONTAL);
-        centerControlsCard.setGravity(Gravity.CENTER);
-        centerControlsCard.setPadding(dp(18), dp(12), dp(18), dp(12));
-        centerControlsCard.setVisibility(View.GONE);
-
-        GradientDrawable centerBg = new GradientDrawable();
-        centerBg.setColor(Color.parseColor("#26090D16"));
-        centerBg.setCornerRadius(dp(38));
-        centerBg.setStroke(dp(1), Color.parseColor("#2638BDF8"));
-        centerControlsCard.setBackground(centerBg);
-
-        // Center Rewind button
-        btnCenterRew = new TextView(this);
-        btnCenterRew.setText(getString(isLive ? R.string.player_prev_channel : R.string.player_rewind_10s));
-        btnCenterRew.setContentDescription(getString(R.string.desc_btn_rewind));
-        btnCenterRew.setTextColor(Color.WHITE);
-        btnCenterRew.setTextSize(13f);
-        btnCenterRew.setTypeface(Typeface.DEFAULT_BOLD);
-        btnCenterRew.setGravity(Gravity.CENTER);
-        btnCenterRew.setPadding(dp(16), dp(12), dp(16), dp(12));
-        btnCenterRew.setFocusable(true);
-        btnCenterRew.setFocusableInTouchMode(true);
-        GradientDrawable rewBg = new GradientDrawable();
-        rewBg.setColor(Color.parseColor("#141E293B"));
-        rewBg.setCornerRadius(dp(24));
-        rewBg.setStroke(dp(1), Color.parseColor("#22334155"));
-        btnCenterRew.setBackground(rewBg);
-        btnCenterRew.setOnClickListener(v -> {
-            showOsd();
-            if (isLive) {
-                zappingController.zapPreviousChannel();
-            } else {
-                remoteController.seekRelative(-10000);
-            }
-        });
-        btnCenterRew.setOnFocusChangeListener((v, hasFocus) -> {
-            GradientDrawable d = (GradientDrawable) btnCenterRew.getBackground();
-            if (hasFocus) {
-                d.setColor(Color.parseColor("#CC0284C7"));
-                d.setStroke(dp(2), Color.WHITE);
-                btnCenterRew.setScaleX(1.08f);
-                btnCenterRew.setScaleY(1.08f);
-            } else {
-                d.setColor(Color.parseColor("#141E293B"));
-                d.setStroke(dp(1), Color.parseColor("#22334155"));
-                btnCenterRew.setScaleX(1.0f);
-                btnCenterRew.setScaleY(1.0f);
-            }
-        });
-        centerControlsCard.addView(btnCenterRew);
-
-        // Center Play / Pause button (large prominent circle)
-        btnCenterPlayPause = new TextView(this);
-        btnCenterPlayPause.setText(player != null && player.isPlaying() ? "⏸" : "▶");
-        btnCenterPlayPause.setContentDescription(getString(R.string.desc_btn_play_pause));
-        btnCenterPlayPause.setTextColor(Color.WHITE);
-        btnCenterPlayPause.setTextSize(28f);
-        btnCenterPlayPause.setTypeface(Typeface.DEFAULT_BOLD);
-        btnCenterPlayPause.setGravity(Gravity.CENTER);
-        btnCenterPlayPause.setFocusable(true);
-        btnCenterPlayPause.setFocusableInTouchMode(true);
-        LinearLayout.LayoutParams playLp = new LinearLayout.LayoutParams(dp(70), dp(70));
-        playLp.setMarginStart(dp(16));
-        playLp.setMarginEnd(dp(16));
-        btnCenterPlayPause.setLayoutParams(playLp);
-
-        GradientDrawable centerPlayBg = new GradientDrawable();
-        centerPlayBg.setColor(Color.parseColor("#660284C7"));
-        centerPlayBg.setCornerRadius(dp(35));
-        centerPlayBg.setStroke(dp(2), Color.parseColor("#38BDF8"));
-        btnCenterPlayPause.setBackground(centerPlayBg);
-        btnCenterPlayPause.setOnClickListener(v -> remoteController.togglePlayPause());
-        btnCenterPlayPause.setOnFocusChangeListener((v, hasFocus) -> {
-            GradientDrawable d = (GradientDrawable) btnCenterPlayPause.getBackground();
-            if (hasFocus) {
-                d.setColor(Color.parseColor("#CC0284C7"));
-                d.setStroke(dp(3), Color.WHITE);
-                btnCenterPlayPause.setScaleX(1.12f);
-                btnCenterPlayPause.setScaleY(1.12f);
-            } else {
-                d.setColor(Color.parseColor("#660284C7"));
-                d.setStroke(dp(2), Color.parseColor("#38BDF8"));
-                btnCenterPlayPause.setScaleX(1.0f);
-                btnCenterPlayPause.setScaleY(1.0f);
-            }
-        });
-        centerControlsCard.addView(btnCenterPlayPause);
-
-        // Center Forward button
-        btnCenterFwd = new TextView(this);
-        btnCenterFwd.setText(getString(isLive ? R.string.player_next_channel : R.string.player_forward_10s));
-        btnCenterFwd.setContentDescription(getString(R.string.desc_btn_forward));
-        btnCenterFwd.setTextColor(Color.WHITE);
-        btnCenterFwd.setTextSize(13f);
-        btnCenterFwd.setTypeface(Typeface.DEFAULT_BOLD);
-        btnCenterFwd.setGravity(Gravity.CENTER);
-        btnCenterFwd.setPadding(dp(16), dp(12), dp(16), dp(12));
-        btnCenterFwd.setFocusable(true);
-        btnCenterFwd.setFocusableInTouchMode(true);
-        GradientDrawable fwdBg = new GradientDrawable();
-        fwdBg.setColor(Color.parseColor("#141E293B"));
-        fwdBg.setCornerRadius(dp(24));
-        fwdBg.setStroke(dp(1), Color.parseColor("#22334155"));
-        btnCenterFwd.setBackground(fwdBg);
-        btnCenterFwd.setOnClickListener(v -> {
-            showOsd();
-            if (isLive) {
-                zappingController.zapNextChannel();
-            } else {
-                remoteController.seekRelative(10000);
-            }
-        });
-        btnCenterFwd.setOnFocusChangeListener((v, hasFocus) -> {
-            GradientDrawable d = (GradientDrawable) btnCenterFwd.getBackground();
-            if (hasFocus) {
-                d.setColor(Color.parseColor("#CC0284C7"));
-                d.setStroke(dp(2), Color.WHITE);
-                btnCenterFwd.setScaleX(1.08f);
-                btnCenterFwd.setScaleY(1.08f);
-            } else {
-                d.setColor(Color.parseColor("#141E293B"));
-                d.setStroke(dp(1), Color.parseColor("#22334155"));
-                btnCenterFwd.setScaleX(1.0f);
-                btnCenterFwd.setScaleY(1.0f);
-            }
-        });
-        centerControlsCard.addView(btnCenterFwd);
-
-        btnCenterPlayPause.setOnKeyListener((v, keyCode, event) -> {
-            if (event.getAction() == KeyEvent.ACTION_DOWN) {
-                if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
-                    if (btnCenterRew != null) {
-                        btnCenterRew.requestFocus();
-                        return true;
-                    }
-                } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                    if (btnCenterFwd != null) {
-                        btnCenterFwd.requestFocus();
-                        return true;
-                    }
-                } else if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
-                    if (!isLive && timeSeekBar != null) {
-                        timeSeekBar.requestFocus();
-                        return true;
-                    } else if (btnAudioTrack != null) {
-                        btnAudioTrack.requestFocus();
-                        return true;
-                    }
-                } else if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
-                    if (btnExit != null) {
-                        btnExit.requestFocus();
-                        return true;
-                    }
-                }
-            }
-            return false;
-        });
-
-        FrameLayout.LayoutParams centerParams = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
-        if (!isLive) {
-            // For VOD/Series/Replay: position playback controls lower down to leave center of film clear
-            centerParams.topMargin = dp(115);
-        }
-        root.addView(centerControlsCard, centerParams);
-
-        // --- 2. BOTTOM CONTAINER (Timeline Scrubber + Options ONLY, no duplicate play/rewind buttons) ---
-        bottomControlsContainer = new LinearLayout(this);
-        bottomControlsContainer.setOrientation(LinearLayout.VERTICAL);
-        bottomControlsContainer.setGravity(Gravity.CENTER_HORIZONTAL);
-        bottomControlsContainer.setPadding(dp(24), dp(12), dp(24), dp(18));
-
-        GradientDrawable bottomBg = new GradientDrawable(
-                GradientDrawable.Orientation.BOTTOM_TOP,
-                new int[]{Color.parseColor("#80090D16"), Color.parseColor("#26090D16"), Color.TRANSPARENT}
-        );
-        bottomControlsContainer.setBackground(bottomBg);
-
-        // Row 1: Timecode Scrubber (strictly for VOD / Series / Replay)
-        if (!isLive) {
-            timeScrubberLayout = new LinearLayout(this);
-            timeScrubberLayout.setOrientation(LinearLayout.HORIZONTAL);
-            timeScrubberLayout.setGravity(Gravity.CENTER_VERTICAL);
-            timeScrubberLayout.setPadding(dp(8), dp(4), dp(8), dp(6));
-
-            tvCurrentTime = new TextView(this);
-            tvCurrentTime.setText("00:00:00");
-            tvCurrentTime.setTextColor(Color.parseColor("#38BDF8"));
-            tvCurrentTime.setTextSize(13f);
-            tvCurrentTime.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-            timeScrubberLayout.addView(tvCurrentTime);
-
-            timeSeekBar = new SeekBar(this);
-            timeSeekBar.setContentDescription(getString(R.string.desc_seekbar));
-            timeSeekBar.setFocusable(true);
-            timeSeekBar.setFocusableInTouchMode(true);
-            timeSeekBar.setPadding(dp(14), 0, dp(14), 0);
-
-            // Styling SeekBar: Cyan progress and slate background track
-            GradientDrawable progressTrack = new GradientDrawable();
-            progressTrack.setColor(Color.parseColor("#38BDF8"));
-            progressTrack.setCornerRadius(dp(4));
-            ClipDrawable clipProgress = new ClipDrawable(progressTrack, Gravity.START, ClipDrawable.HORIZONTAL);
-
-            GradientDrawable bgTrack = new GradientDrawable();
-            bgTrack.setColor(Color.parseColor("#334155"));
-            bgTrack.setCornerRadius(dp(4));
-
-            LayerDrawable layers = new LayerDrawable(new android.graphics.drawable.Drawable[]{bgTrack, clipProgress});
-            layers.setId(0, android.R.id.background);
-            layers.setId(1, android.R.id.progress);
-            timeSeekBar.setProgressDrawable(layers);
-
-            GradientDrawable thumbNormal = new GradientDrawable();
-            thumbNormal.setShape(GradientDrawable.OVAL);
-            thumbNormal.setColor(Color.parseColor("#38BDF8"));
-            thumbNormal.setStroke(dp(2), Color.WHITE);
-            thumbNormal.setSize(dp(18), dp(18));
-            timeSeekBar.setThumb(thumbNormal);
-            timeSeekBar.setSplitTrack(false);
-
-            timeSeekBar.setOnFocusChangeListener((v, hasFocus) -> {
-                GradientDrawable t = new GradientDrawable();
-                t.setShape(GradientDrawable.OVAL);
-                if (hasFocus) {
-                    t.setColor(Color.parseColor("#0284C7"));
-                    t.setStroke(dp(3), Color.WHITE);
-                    t.setSize(dp(22), dp(22));
-                } else {
-                    t.setColor(Color.parseColor("#38BDF8"));
-                    t.setStroke(dp(2), Color.WHITE);
-                    t.setSize(dp(18), dp(18));
-                }
-                timeSeekBar.setThumb(t);
-            });
-
-            timeSeekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-                @Override
-                public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                    if (fromUser) {
-                        long targetMs = progress * 1000L;
-                        if (tvCurrentTime != null) {
-                            tvCurrentTime.setText(formatTimeMs(targetMs));
-                        }
-                    }
-                }
-
-                @Override
-                public void onStartTrackingTouch(SeekBar seekBar) {
-                    isUserSeeking = true;
-                    osdHandler.removeCallbacks(hideOsdRunnable);
-                }
-
-                @Override
-                public void onStopTrackingTouch(SeekBar seekBar) {
-                    isUserSeeking = false;
-                    if (player != null) {
-                        long target = seekBar.getProgress() * 1000L;
-                        player.seekTo(target);
-                        if (isReplayCascade) {
-                            errorRetryController.lastGoodReplayPos = target;
-                        }
-                    }
-                    if (player != null && player.isPlaying() && pendingOsdTimeoutMs > 0) {
-                        osdHandler.postDelayed(hideOsdRunnable, pendingOsdTimeoutMs);
-                    }
-                }
-            });
-
-            timeSeekBar.setOnKeyListener((v, keyCode, event) -> {
-                if (event.getAction() == KeyEvent.ACTION_DOWN) {
-                    if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
-                        remoteController.seekRelative(-10000);
-                        updateTimelineProgress();
-                        return true;
-                    } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                        remoteController.seekRelative(10000);
-                        updateTimelineProgress();
-                        return true;
-                    } else if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
-                        if (btnCenterPlayPause != null) {
-                            btnCenterPlayPause.requestFocus();
-                            return true;
-                        }
-                    } else if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
-                        if (btnAudioTrack != null) {
-                            btnAudioTrack.requestFocus();
-                            return true;
-                        }
-                    }
-                }
-                return false;
-            });
-
-            LinearLayout.LayoutParams seekParams = new LinearLayout.LayoutParams(0, dp(32), 1.0f);
-            seekParams.setMarginStart(dp(10));
-            seekParams.setMarginEnd(dp(10));
-            timeScrubberLayout.addView(timeSeekBar, seekParams);
-
-            tvTotalTime = new TextView(this);
-            tvTotalTime.setText("00:00:00");
-            tvTotalTime.setTextColor(Color.parseColor("#94A3B8"));
-            tvTotalTime.setTextSize(13f);
-            tvTotalTime.setTypeface(Typeface.MONOSPACE);
-            timeScrubberLayout.addView(tvTotalTime);
-
-            bottomControlsContainer.addView(timeScrubberLayout, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        }
-
-        // Row 2: Options ONLY (Audio, Subtitles, Aspect Ratio, Next Episode, Orientation)
-        bottomOptionsHsv = new HorizontalScrollView(this);
-        bottomOptionsHsv.setHorizontalScrollBarEnabled(false);
-        bottomOptionsHsv.setFillViewport(true);
-
-        bottomOptions = new LinearLayout(this);
-        bottomOptions.setOrientation(LinearLayout.HORIZONTAL);
-        bottomOptions.setGravity(Gravity.CENTER);
-        bottomOptions.setPadding(dp(8), dp(4), dp(8), dp(4));
-
-        btnAudioTrack = createOsdButton(getString(R.string.player_btn_audio), v -> trackController.showAudioTrackDialog());
-        btnAudioTrack.setContentDescription(getString(R.string.desc_btn_audio));
-        btnAudioTrack.setOnKeyListener((v, keyCode, event) -> {
-            if (event.getAction() == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_DPAD_UP) {
-                if (!isLive && timeSeekBar != null) {
-                    timeSeekBar.requestFocus();
-                    return true;
-                } else if (btnCenterPlayPause != null) {
-                    btnCenterPlayPause.requestFocus();
-                    return true;
-                }
-            }
-            return false;
-        });
-        bottomOptions.addView(btnAudioTrack);
-
-        btnSubtitles = createOsdButton(getString(R.string.player_btn_subtitles), v -> trackController.showSubtitlesDialog());
-        btnSubtitles.setContentDescription(getString(R.string.desc_btn_subtitles));
-        LinearLayout.LayoutParams subParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        subParams.setMarginStart(dp(12));
-        btnSubtitles.setLayoutParams(subParams);
-        btnSubtitles.setOnKeyListener((v, keyCode, event) -> {
-            if (event.getAction() == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_DPAD_UP) {
-                if (!isLive && timeSeekBar != null) {
-                    timeSeekBar.requestFocus();
-                    return true;
-                } else if (btnCenterPlayPause != null) {
-                    btnCenterPlayPause.requestFocus();
-                    return true;
-                }
-            }
-            return false;
-        });
-        bottomOptions.addView(btnSubtitles);
-
-        btnAspectRatio = createOsdButton(getString(R.string.player_btn_aspect), v -> remoteController.toggleAspectRatio());
-        btnAspectRatio.setContentDescription(getString(R.string.desc_btn_aspect));
-        LinearLayout.LayoutParams aspParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        aspParams.setMarginStart(dp(12));
-        btnAspectRatio.setLayoutParams(aspParams);
-        btnAspectRatio.setOnKeyListener((v, keyCode, event) -> {
-            if (event.getAction() == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_DPAD_UP) {
-                if (!isLive && timeSeekBar != null) {
-                    timeSeekBar.requestFocus();
-                    return true;
-                } else if (btnCenterPlayPause != null) {
-                    btnCenterPlayPause.requestFocus();
-                    return true;
-                }
-            }
-            return false;
-        });
-        bottomOptions.addView(btnAspectRatio);
-
-        if (!isLive && pendingSeriesId != null && !pendingSeriesId.isEmpty()) {
-            btnNextEpisode = createOsdButton(getString(R.string.player_btn_next_episode), v -> positionController.launchNextEpisode());
-            LinearLayout.LayoutParams neParams = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            neParams.setMarginStart(dp(12));
-            btnNextEpisode.setLayoutParams(neParams);
-            bottomOptions.addView(btnNextEpisode);
-        }
-
-        if (!isTv) {
-            btnRotate = createOsdButton(getString(R.string.player_btn_rotate), v -> remoteController.toggleScreenOrientation());
-            btnRotate.setContentDescription(getString(R.string.desc_btn_rotate));
-            LinearLayout.LayoutParams rotParams = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            rotParams.setMarginStart(dp(12));
-            btnRotate.setLayoutParams(rotParams);
-            bottomOptions.addView(btnRotate);
-        }
-
-        bottomOptionsHsv.addView(bottomOptions);
-        bottomControlsContainer.addView(bottomOptionsHsv, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        FrameLayout.LayoutParams bottomParams = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
-        root.addView(bottomControlsContainer, bottomParams);
-
-        ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
-            Insets sys = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
-            if (osdContainer != null) {
-                osdContainer.setPadding(dp(24) + sys.left, dp(16) + sys.top, dp(24) + sys.right, dp(16));
-            }
-            if (bottomControlsContainer != null) {
-                bottomControlsContainer.setPadding(dp(24) + sys.left, dp(12), dp(24) + sys.right, dp(18) + sys.bottom);
-            }
-            return insets;
-        });
-        ViewCompat.requestApplyInsets(root);
-
-        // Center Zap Feedback Pill
-        zapFeedbackCard = new LinearLayout(this);
-        zapFeedbackCard.setOrientation(LinearLayout.VERTICAL);
-        zapFeedbackCard.setGravity(Gravity.CENTER);
-        zapFeedbackCard.setPadding(dp(26), dp(16), dp(26), dp(16));
-        zapFeedbackCard.setVisibility(View.GONE);
-
-        GradientDrawable zapBg = new GradientDrawable();
-        zapBg.setColor(Color.parseColor("#E6090D16"));
-        zapBg.setCornerRadius(dp(20));
-        zapBg.setStroke(dp(2), Color.parseColor("#38BDF8"));
-        zapFeedbackCard.setBackground(zapBg);
-
-        zapFeedbackTitle = new TextView(this);
-        zapFeedbackTitle.setTextColor(Color.parseColor("#38BDF8"));
-        zapFeedbackTitle.setTextSize(14f);
-        zapFeedbackTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        zapFeedbackTitle.setGravity(Gravity.CENTER);
-        zapFeedbackCard.addView(zapFeedbackTitle);
-
-        zapFeedbackSub = new TextView(this);
-        zapFeedbackSub.setTextColor(Color.WHITE);
-        zapFeedbackSub.setTextSize(16f);
-        zapFeedbackSub.setTypeface(Typeface.DEFAULT_BOLD);
-        zapFeedbackSub.setGravity(Gravity.CENTER);
-        zapFeedbackSub.setPadding(0, dp(4), 0, 0);
-        zapFeedbackCard.addView(zapFeedbackSub);
-
-        FrameLayout.LayoutParams zapParams = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
-        root.addView(zapFeedbackCard, zapParams);
-
-        // Error message overlay
-        errorView = new TextView(this);
-        errorView.setTextColor(Color.parseColor("#FF8A80"));
-        errorView.setTextSize(15f);
-        errorView.setGravity(Gravity.CENTER);
-        errorView.setBackgroundColor(Color.parseColor("#D9000000"));
-        errorView.setPadding(dp(24), dp(16), dp(24), dp(16));
-        errorView.setVisibility(View.GONE);
-        errorView.setOnClickListener(v -> {
-            errorView.setVisibility(View.GONE);
-            if (player != null) {
-                player.seekToDefaultPosition();
-                player.prepare();
-                player.play();
-            }
-        });
-        FrameLayout.LayoutParams errParams = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
-        errParams.setMargins(dp(24), 0, dp(24), 0);
-        root.addView(errorView, errParams);
-
-        // Center Buffering Spinner (Cyan glow)
-        loadingProgressBar = new ProgressBar(this);
-        loadingProgressBar.setIndeterminate(true);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            loadingProgressBar.setIndeterminateTintList(ColorStateList.valueOf(0xFF38BDF8));
-        }
-        FrameLayout.LayoutParams pbParams = new FrameLayout.LayoutParams(
-                dp(56), dp(56), Gravity.CENTER);
-        root.addView(loadingProgressBar, pbParams);
-
-        setContentView(root);
+        setContentView(osdViews.buildRootView(isTv));
 
         remoteController.initGestureDetector();
 
@@ -1466,15 +598,7 @@ public class PlayerActivity extends AppCompatActivity {
 
             @Override
             public void onIsPlayingChanged(boolean isPlaying) {
-                updatePlayPauseButtonIcon();
-                if (isPlaying) {
-                    if (pendingOsdTimeoutMs > 0) {
-                        osdHandler.removeCallbacks(hideOsdRunnable);
-                        osdHandler.postDelayed(hideOsdRunnable, pendingOsdTimeoutMs);
-                    }
-                } else {
-                    osdHandler.removeCallbacks(hideOsdRunnable);
-                }
+                osdViews.onIsPlayingChanged(isPlaying);
             }
 
             @Override
@@ -1537,98 +661,27 @@ public class PlayerActivity extends AppCompatActivity {
     }
 
     void updateTitle() {
-        if (player == null) return;
-        MediaItem current = player.getCurrentMediaItem();
-        CharSequence title = current != null ? current.mediaMetadata.title : null;
-        titleView.setText(title != null ? title : "");
-
-        int currentIdx = player.getCurrentMediaItemIndex() + 1;
-        int total = player.getMediaItemCount();
-        if (total > 0) {
-            indexView.setText(currentIdx + " / " + total);
-        } else {
-            indexView.setText("");
-        }
+        osdViews.updateTitle();
     }
 
     void showOsd() {
-        if (osdContainer == null) return;
-        osdHandler.removeCallbacks(hideOsdRunnable);
-        osdContainer.setVisibility(View.VISIBLE);
-        osdContainer.animate().cancel();
-        osdContainer.setAlpha(1f);
-
-        if (centerControlsCard != null) {
-            centerControlsCard.setVisibility(View.VISIBLE);
-            centerControlsCard.animate().cancel();
-            centerControlsCard.setAlpha(1f);
-            centerControlsCard.setScaleX(1f);
-            centerControlsCard.setScaleY(1f);
-        }
-
-        if (bottomControlsContainer != null) {
-            bottomControlsContainer.setVisibility(View.VISIBLE);
-            bottomControlsContainer.animate().cancel();
-            bottomControlsContainer.setAlpha(1f);
-        }
-
-        updatePlayPauseButtonIcon();
-        updateTimelineProgress();
-
-        // Show rich semi-transparent EPG overlay for the currently active channel (Live TV mode)
-        if (isLive && epgOverlayCard != null) {
-            int currentIdx = (player != null) ? player.getCurrentMediaItemIndex() : pendingIndex;
-            epgOverlayController.updateEpgOverlayForIndex(currentIdx);
-        }
-
-        if (pendingOsdTimeoutMs > 0 && player != null && player.isPlaying()) {
-            osdHandler.postDelayed(hideOsdRunnable, pendingOsdTimeoutMs);
-        }
+        osdViews.showOsd();
     }
 
     void hideOsdImmediately() {
-        osdHandler.removeCallbacks(hideOsdRunnable);
-        if (osdContainer != null) {
-            osdContainer.animate().cancel();
-            osdContainer.setAlpha(0f);
-            osdContainer.setVisibility(View.GONE);
-        }
-        if (centerControlsCard != null) {
-            centerControlsCard.animate().cancel();
-            centerControlsCard.setAlpha(0f);
-            centerControlsCard.setVisibility(View.GONE);
-        }
-        if (bottomControlsContainer != null) {
-            bottomControlsContainer.animate().cancel();
-            bottomControlsContainer.setAlpha(0f);
-            bottomControlsContainer.setVisibility(View.GONE);
-        }
-        if (epgOverlayCard != null) {
-            epgOverlayCard.animate().cancel();
-            epgOverlayCard.setAlpha(0f);
-            epgOverlayCard.setVisibility(View.GONE);
-        }
+        osdViews.hideOsdImmediately();
     }
 
     boolean isOsdVisible() {
-        return (centerControlsCard != null && centerControlsCard.getVisibility() == View.VISIBLE && centerControlsCard.getAlpha() > 0.3f)
-                || (osdContainer != null && osdContainer.getVisibility() == View.VISIBLE && osdContainer.getAlpha() > 0.3f)
-                || (bottomControlsContainer != null && bottomControlsContainer.getVisibility() == View.VISIBLE && bottomControlsContainer.getAlpha() > 0.3f);
+        return osdViews.isOsdVisible();
     }
 
     boolean isControllerVisible() {
-        return isOsdVisible();
+        return osdViews.isControllerVisible();
     }
 
     void toggleOsd() {
-        if (isOsdVisible()) {
-            hideOsdImmediately();
-        } else {
-            showOsd();
-            if (btnCenterPlayPause != null) {
-                btnCenterPlayPause.requestFocus();
-            }
-        }
+        osdViews.toggleOsd();
     }
 
     @Override
@@ -1656,22 +709,11 @@ public class PlayerActivity extends AppCompatActivity {
     }
 
     void updatePlayPauseButtonIcon() {
-        if (btnCenterPlayPause != null) {
-            boolean playing = player != null && player.isPlaying();
-            btnCenterPlayPause.setText(playing ? "⏸" : "▶");
-        }
+        osdViews.updatePlayPauseButtonIcon();
     }
 
     void showZapFeedback(String title, String subtitle) {
-        if (zapFeedbackCard == null) return;
-        zapHandler.removeCallbacks(hideZapRunnable);
-        zapFeedbackTitle.setText(title);
-        zapFeedbackSub.setText(subtitle != null ? subtitle : "");
-        zapFeedbackCard.setVisibility(View.VISIBLE);
-        zapFeedbackCard.setAlpha(1f);
-        zapFeedbackCard.setScaleX(1f);
-        zapFeedbackCard.setScaleY(1f);
-        zapHandler.postDelayed(hideZapRunnable, 1800);
+        osdViews.showZapFeedback(title, subtitle);
     }
 
     @Override
@@ -1693,8 +735,7 @@ public class PlayerActivity extends AppCompatActivity {
         super.onDestroy();
         mainHandler.removeCallbacks(positionController.progressRunnable);
         positionController.stopCountdown();
-        osdHandler.removeCallbacks(hideOsdRunnable);
-        zapHandler.removeCallbacks(hideZapRunnable);
+        osdViews.cancelTimers();
         zappingController.releasePrefetchPlayer();
         epgOverlayController.shutdown();
         if (mediaSession != null) {
