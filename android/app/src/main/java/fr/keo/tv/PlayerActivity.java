@@ -126,7 +126,7 @@ public class PlayerActivity extends AppCompatActivity {
     public static final String PREFS_POSITIONS = "keotv_playback_positions";
     public static final String KEY_POSITIONS_JSON = "positions_json";
 
-    private ExoPlayer player;
+    ExoPlayer player;
     private MediaSession mediaSession;
     private boolean singleStreamMode = false;
 
@@ -163,16 +163,17 @@ public class PlayerActivity extends AppCompatActivity {
     private final Runnable prefetchRunnable = () -> startPrefetch();
     private PlayerView playerView;
     private LinearLayout osdContainer;
+    private final PlayerPositionController positionController = new PlayerPositionController(this);
     private TextView badgeView;
     private TextView titleView;
     private TextView indexView;
     private TextView errorView;
     private final Set<Integer> triedTsFallback = new HashSet<>();
-    private boolean isLive = true;
-    private boolean isReplayCascade = false;
+    boolean isLive = true;
+    boolean isReplayCascade = false;
     private String currentPlaylistId = null;
     private boolean replayPlaybackEstablished = false;
-    private long lastGoodReplayPos = 0L;
+    long lastGoodReplayPos = 0L;
     private int replayMidStreamRetries = 0;
     private int replayPrematureEndRetries = 0;
 
@@ -383,20 +384,12 @@ public class PlayerActivity extends AppCompatActivity {
     }
 
     // Skip intro & Next episode overlays
-    private TextView skipIntroBtn;
-    private LinearLayout nextEpisodeCard;
-    private TextView nextCountdownText;
-    private TextView nextEpisodeTitleText;
-    private TextView btnPlayNextNow;
+    TextView skipIntroBtn;
+    LinearLayout nextEpisodeCard;
+    TextView nextCountdownText;
+    TextView nextEpisodeTitleText;
+    TextView btnPlayNextNow;
     private TextView btnCancelNext;
-
-    private boolean introSkippedForCurrent = false;
-    private boolean introAutoHiddenForCurrent = false;
-    private long introShownAtMs = 0L;
-    private boolean nextEpisodeDismissed = false;
-    private int nextEpisodeCountdownSeconds = 10;
-    private boolean isCountdownActive = false;
-    private long lastSavedPositionAtMs = 0L;
 
     private TextView btnExit;
 
@@ -444,7 +437,7 @@ public class PlayerActivity extends AppCompatActivity {
             "Zoom (Sans bandes)"
     };
 
-    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final Handler osdHandler = new Handler(Looper.getMainLooper());
 
     private final Runnable hideOsdRunnable = new Runnable() {
@@ -505,24 +498,7 @@ public class PlayerActivity extends AppCompatActivity {
         }
     };
 
-    private final Runnable progressRunnable = new Runnable() {
-        @Override
-        public void run() {
-            if (player != null && !isLive) {
-                if (isReplayCascade) {
-                    long p = player.getCurrentPosition();
-                    if (p > 0) {
-                        lastGoodReplayPos = p;
-                    }
-                }
-                checkPlaybackProgress();
-                updateTimelineProgress();
-            }
-            mainHandler.postDelayed(this, 1000);
-        }
-    };
-
-    private void updateTimelineProgress() {
+    void updateTimelineProgress() {
         if (player == null || isLive || isUserSeeking || timeSeekBar == null) return;
         long pos = player.getCurrentPosition();
         long dur = player.getDuration();
@@ -534,23 +510,7 @@ public class PlayerActivity extends AppCompatActivity {
         }
     }
 
-    private final Runnable countdownTickRunnable = new Runnable() {
-        @Override
-        public void run() {
-            if (!isCountdownActive || player == null) return;
-            nextEpisodeCountdownSeconds--;
-            if (nextCountdownText != null) {
-                nextCountdownText.setText("ÉPISODE SUIVANT DANS " + nextEpisodeCountdownSeconds + "s...");
-            }
-            if (nextEpisodeCountdownSeconds <= 0) {
-                launchNextEpisode();
-            } else {
-                mainHandler.postDelayed(this, 1000);
-            }
-        }
-    };
-
-    private int dp(int value) {
+    int dp(int value) {
         return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
     }
 
@@ -784,7 +744,7 @@ public class PlayerActivity extends AppCompatActivity {
         skipIntroBg.setStroke(dp(2), Color.parseColor("#38BDF8"));
         skipIntroBtn.setBackground(skipIntroBg);
         skipIntroBtn.setVisibility(View.GONE);
-        skipIntroBtn.setOnClickListener(v -> performSkipIntro());
+        skipIntroBtn.setOnClickListener(v -> positionController.performSkipIntro());
         skipIntroBtn.setOnFocusChangeListener((v, hasFocus) -> {
             GradientDrawable bg = (GradientDrawable) skipIntroBtn.getBackground();
             if (hasFocus) {
@@ -852,7 +812,7 @@ public class PlayerActivity extends AppCompatActivity {
         playBg.setColor(Color.parseColor("#0284C7"));
         playBg.setCornerRadius(dp(10));
         btnPlayNextNow.setBackground(playBg);
-        btnPlayNextNow.setOnClickListener(v -> launchNextEpisode());
+        btnPlayNextNow.setOnClickListener(v -> positionController.launchNextEpisode());
         btnPlayNextNow.setOnFocusChangeListener((v, hasFocus) -> {
             GradientDrawable bg = (GradientDrawable) btnPlayNextNow.getBackground();
             if (hasFocus) {
@@ -883,7 +843,7 @@ public class PlayerActivity extends AppCompatActivity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         cancelParams.setMarginStart(dp(14));
         btnCancelNext.setLayoutParams(cancelParams);
-        btnCancelNext.setOnClickListener(v -> dismissNextEpisodeCountdown());
+        btnCancelNext.setOnClickListener(v -> positionController.dismissNextEpisodeCountdown());
         btnCancelNext.setOnFocusChangeListener((v, hasFocus) -> {
             GradientDrawable bg = (GradientDrawable) btnCancelNext.getBackground();
             if (hasFocus) {
@@ -1285,7 +1245,7 @@ public class PlayerActivity extends AppCompatActivity {
         bottomOptions.addView(btnAspectRatio);
 
         if (!isLive && pendingSeriesId != null && !pendingSeriesId.isEmpty()) {
-            btnNextEpisode = createOsdButton(getString(R.string.player_btn_next_episode), v -> launchNextEpisode());
+            btnNextEpisode = createOsdButton(getString(R.string.player_btn_next_episode), v -> positionController.launchNextEpisode());
             LinearLayout.LayoutParams neParams = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             neParams.setMarginStart(dp(12));
@@ -1534,9 +1494,9 @@ public class PlayerActivity extends AppCompatActivity {
         // Determine start/resume position for VOD Movies and Series Episodes (never for Live TV or Replay)
         long savedPos = (!isLive && !isReplayCascade && !startUrl.isEmpty()
                 && !pendingForceRestart && pendingStartPositionMs <= 15000L)
-                ? getSavedPositionForUrl(startUrl) : 0L;
+                ? positionController.getSavedPositionForUrl(startUrl) : 0L;
         if (!isLive && !isReplayCascade && !startUrl.isEmpty() && pendingForceRestart) {
-            clearSavedPositionForUrl(startUrl);
+            positionController.clearSavedPositionForUrl(startUrl);
         }
         long startPosMs = !startUrl.isEmpty()
                 ? resolveInitialStartPositionMs(isLive, isReplayCascade, pendingForceRestart, pendingStartPositionMs, savedPos)
@@ -1558,13 +1518,7 @@ public class PlayerActivity extends AppCompatActivity {
                     lastGoodReplayPos = 0L;
                     replayMidStreamRetries = 0;
                 }
-                introSkippedForCurrent = false;
-                introAutoHiddenForCurrent = false;
-                introShownAtMs = 0L;
-                nextEpisodeDismissed = false;
-                stopCountdown();
-                if (nextEpisodeCard != null) nextEpisodeCard.setVisibility(View.GONE);
-                if (skipIntroBtn != null) skipIntroBtn.setVisibility(View.GONE);
+                positionController.resetForMediaItemTransition();
 
                 if (badgeView != null && !isLive && !isReplayCascade) {
                     badgeView.setText(getString(pendingSeriesId != null && !pendingSeriesId.isEmpty() ? R.string.badge_series : R.string.badge_vod));
@@ -1575,7 +1529,7 @@ public class PlayerActivity extends AppCompatActivity {
                     int idx = player.getCurrentMediaItemIndex();
                     if (idx >= 0 && idx < pendingUrls.size()) {
                         String epUrl = pendingUrls.get(idx);
-                        long savedEpPos = getSavedPositionForUrl(epUrl);
+                        long savedEpPos = positionController.getSavedPositionForUrl(epUrl);
                         if (savedEpPos > 15000L && player.getCurrentPosition() < 5000L) {
                             player.seekTo(savedEpPos);
                             if (badgeView != null) {
@@ -1658,10 +1612,10 @@ public class PlayerActivity extends AppCompatActivity {
                         return;
                     }
                     // Mark current item as completed (100%)
-                    saveCurrentPlaybackPosition(true);
+                    positionController.saveCurrentPlaybackPosition(true);
                     // Auto-advance to next episode strictly for Series
-                    if (!isLive && !isReplayCascade && pendingSeriesId != null && !pendingSeriesId.isEmpty() && player != null && player.hasNextMediaItem() && !nextEpisodeDismissed) {
-                        launchNextEpisode();
+                    if (!isLive && !isReplayCascade && pendingSeriesId != null && !pendingSeriesId.isEmpty() && player != null && player.hasNextMediaItem() && !positionController.nextEpisodeDismissed) {
+                        positionController.launchNextEpisode();
                     }
                 }
             }
@@ -1688,7 +1642,7 @@ public class PlayerActivity extends AppCompatActivity {
         showOsd();
 
         if (!isLive) {
-            mainHandler.post(progressRunnable);
+            mainHandler.post(positionController.progressRunnable);
         }
     }
 
@@ -1701,107 +1655,6 @@ public class PlayerActivity extends AppCompatActivity {
             return String.format(Locale.US, "%dh %02dmin", hours, minutes);
         }
         return String.format(Locale.US, "%02d:%02d", minutes, seconds);
-    }
-
-    private long getSavedPositionForUrl(String url) {
-        if (url == null || url.isEmpty()) return 0L;
-        try {
-            SharedPreferences prefs = getSharedPreferences(PREFS_POSITIONS, Context.MODE_PRIVATE);
-            String jsonStr = prefs.getString(KEY_POSITIONS_JSON, "{}");
-            org.json.JSONObject root = new org.json.JSONObject(jsonStr);
-            org.json.JSONObject item = root.optJSONObject(url);
-            if (item != null) {
-                long pos = item.optLong("positionMs", 0L);
-                long dur = item.optLong("durationMs", 0L);
-                boolean completed = item.optBoolean("completed", false);
-                return resolveResumePositionMs(pos, dur, completed);
-            }
-        } catch (Exception e) {
-            LogSafe.w("KeoTV/PlayerActivity", "Échec lecture position VOD enregistrée", e);
-        }
-        return 0L;
-    }
-
-    private void clearSavedPositionForUrl(String url) {
-        if (url == null || url.isEmpty()) return;
-        try {
-            SharedPreferences prefs = getSharedPreferences(PREFS_POSITIONS, Context.MODE_PRIVATE);
-            String jsonStr = prefs.getString(KEY_POSITIONS_JSON, "{}");
-            org.json.JSONObject root = new org.json.JSONObject(jsonStr);
-            if (root.has(url)) {
-                root.remove(url);
-                prefs.edit().putString(KEY_POSITIONS_JSON, root.toString()).apply();
-            }
-        } catch (Exception e) {
-            LogSafe.w("KeoTV/PlayerActivity", "Échec suppression position VOD enregistrée", e);
-        }
-    }
-
-    private void saveCurrentPlaybackPosition(boolean forceCompleted) {
-        if (player == null || isLive || isReplayCascade) return;
-        try {
-            int idx = player.getCurrentMediaItemIndex();
-            if (idx < 0 || idx >= pendingUrls.size()) return;
-            String url = pendingUrls.get(idx);
-            if (url == null || url.isEmpty()) return;
-
-            long pos = player.getCurrentPosition();
-            long dur = player.getDuration();
-            if (!shouldSavePlaybackPosition(pos, dur, forceCompleted)) return;
-
-            boolean isCompleted = isPlaybackCompleted(pos, dur, forceCompleted);
-            String title = (idx < pendingTitles.size()) ? pendingTitles.get(idx) : "";
-            long now = System.currentTimeMillis();
-
-            SharedPreferences prefs = getSharedPreferences(PREFS_POSITIONS, Context.MODE_PRIVATE);
-            String jsonStr = prefs.getString(KEY_POSITIONS_JSON, "{}");
-            org.json.JSONObject root = new org.json.JSONObject(jsonStr);
-
-            org.json.JSONObject entry = new org.json.JSONObject();
-            entry.put("url", url);
-            entry.put("title", title);
-            entry.put("positionMs", isCompleted ? dur : pos);
-            entry.put("durationMs", dur);
-            entry.put("completed", isCompleted);
-            entry.put("updatedAt", now);
-            if (pendingSeriesId != null && !pendingSeriesId.isEmpty()) {
-                entry.put("seriesId", pendingSeriesId);
-                entry.put("episodeIndex", idx);
-            }
-            root.put(url, entry);
-
-            // Also store the last watched episode summary under "series_<seriesId>" for instant lookup in SeriesDetailModal
-            if (pendingSeriesId != null && !pendingSeriesId.isEmpty()) {
-                org.json.JSONObject seriesEntry = new org.json.JSONObject();
-                seriesEntry.put("seriesId", pendingSeriesId);
-                seriesEntry.put("url", url);
-                seriesEntry.put("title", title);
-                seriesEntry.put("episodeIndex", idx);
-                seriesEntry.put("positionMs", isCompleted ? dur : pos);
-                seriesEntry.put("durationMs", dur);
-                seriesEntry.put("completed", isCompleted);
-                seriesEntry.put("updatedAt", now);
-                root.put("series_" + pendingSeriesId, seriesEntry);
-            }
-
-            prefs.edit().putString(KEY_POSITIONS_JSON, root.toString()).apply();
-            lastSavedPositionAtMs = now;
-        } catch (Exception e) {
-            LogSafe.w("KeoTV/PlayerActivity", "Échec sauvegarde position VOD", e);
-        }
-    }
-
-    private String getCurrentPlayingUrl() {
-        if (player == null) return "";
-        try {
-            int idx = player.getCurrentMediaItemIndex();
-            if (idx >= 0 && idx < pendingUrls.size()) {
-                return pendingUrls.get(idx);
-            }
-        } catch (Exception ignored) {
-            // ignoré volontairement : lecture facultative de l'URL en cours hors limites
-        }
-        return "";
     }
 
     private void applyLanguagePreferences() {
@@ -1826,7 +1679,7 @@ public class PlayerActivity extends AppCompatActivity {
             }
         } else if (!isLive) {
             // VOD Movie persistence: saved per movie URL / stream
-            String curUrl = getCurrentPlayingUrl();
+            String curUrl = positionController.getCurrentPlayingUrl();
             if (audioPref != null && !audioPref.isEmpty()) {
                 if (!curUrl.isEmpty()) prefs.edit().putString("vod_audio_" + curUrl, audioPref).apply();
             } else if (!curUrl.isEmpty()) {
@@ -1874,7 +1727,7 @@ public class PlayerActivity extends AppCompatActivity {
             audioPref = prefs.getString("audio_" + pendingSeriesId, prefs.getString("global_series_audio", null));
             subPref = prefs.getString("sub_" + pendingSeriesId, prefs.getString("global_series_sub", null));
         } else {
-            String curUrl = getCurrentPlayingUrl();
+            String curUrl = positionController.getCurrentPlayingUrl();
             if (!curUrl.isEmpty()) {
                 audioPref = prefs.getString("vod_audio_" + curUrl, prefs.getString("global_vod_audio", null));
                 subPref = prefs.getString("vod_sub_" + curUrl, prefs.getString("global_vod_sub", null));
@@ -1929,127 +1782,6 @@ public class PlayerActivity extends AppCompatActivity {
         if (changed) {
             player.setTrackSelectionParameters(builder.build());
         }
-    }
-
-    private void checkPlaybackProgress() {
-        if (player == null || isLive) return;
-        long pos = player.getCurrentPosition();
-        long dur = player.getDuration();
-        long now = System.currentTimeMillis();
-
-        // 0. Save playback position every 5 seconds for Movies and Series (never Replay)
-        if (!isReplayCascade && dur > 0 && now - lastSavedPositionAtMs >= 5000L) {
-            saveCurrentPlaybackPosition(false);
-        }
-
-        // 1. Skip intro management:
-        //    - STRICTLY for Series episodes (pendingSeriesId != null && !pendingSeriesId.isEmpty())
-        //    - NEVER on VOD movies or Replay streams!
-        //    - Appears at 5s into the episode and auto-hides after 7 seconds (7000ms) so it never annoys the viewer!
-        boolean isSeriesEpisode = pendingSeriesId != null && !pendingSeriesId.isEmpty() && !isReplayCascade;
-        if (isSeriesEpisode && !introSkippedForCurrent && !introAutoHiddenForCurrent && dur > 300000L && pos >= 5000L && pos <= 90000L) {
-            if (skipIntroBtn != null && skipIntroBtn.getVisibility() != View.VISIBLE) {
-                introShownAtMs = now;
-                skipIntroBtn.setVisibility(View.VISIBLE);
-                skipIntroBtn.setAlpha(0f);
-                skipIntroBtn.animate().alpha(1f).setDuration(300).start();
-            } else if (skipIntroBtn != null && skipIntroBtn.getVisibility() == View.VISIBLE) {
-                // Auto-hide after 7 seconds (Netflix / Prime Video standard)
-                if (introShownAtMs > 0L && (now - introShownAtMs) >= 7000L) {
-                    introAutoHiddenForCurrent = true;
-                    skipIntroBtn.animate().alpha(0f).setDuration(300).withEndAction(() -> {
-                        if (skipIntroBtn != null) skipIntroBtn.setVisibility(View.GONE);
-                    }).start();
-                }
-            }
-        } else {
-            if (skipIntroBtn != null && skipIntroBtn.getVisibility() == View.VISIBLE) {
-                skipIntroBtn.animate().alpha(0f).setDuration(250).withEndAction(() -> {
-                    if (skipIntroBtn != null) skipIntroBtn.setVisibility(View.GONE);
-                }).start();
-            }
-        }
-
-        // 2. Next episode countdown (strictly for Series in the last 40 seconds or >95% progress)
-        if (isSeriesEpisode && dur > 60000L && !nextEpisodeDismissed && player.hasNextMediaItem()) {
-            long remaining = dur - pos;
-            if (remaining <= 40000L || ((double) pos / dur) > 0.95) {
-                if (!isCountdownActive) {
-                    startNextEpisodeCountdown();
-                }
-            }
-        }
-    }
-
-    private void performSkipIntro() {
-        if (player == null) return;
-        introSkippedForCurrent = true;
-        long current = player.getCurrentPosition();
-        long target = current + 85000;
-        long dur = player.getDuration();
-        if (dur > 0 && target >= dur) {
-            target = Math.max(0, dur - 5000);
-        }
-        player.seekTo(target);
-        if (skipIntroBtn != null) {
-            skipIntroBtn.setVisibility(View.GONE);
-        }
-    }
-
-    private void startNextEpisodeCountdown() {
-        if (isCountdownActive || player == null || !player.hasNextMediaItem()) return;
-        isCountdownActive = true;
-        nextEpisodeCountdownSeconds = 10;
-
-        int nextIdx = player.getCurrentMediaItemIndex() + 1;
-        String nextTitle = (nextIdx < pendingTitles.size()) ? pendingTitles.get(nextIdx) : "Épisode suivant";
-        if (nextEpisodeTitleText != null) {
-            nextEpisodeTitleText.setText(nextTitle);
-        }
-        if (nextCountdownText != null) {
-            nextCountdownText.setText("ÉPISODE SUIVANT DANS 10s...");
-        }
-
-        if (nextEpisodeCard != null) {
-            nextEpisodeCard.setVisibility(View.VISIBLE);
-            nextEpisodeCard.setAlpha(0f);
-            nextEpisodeCard.setTranslationY(dp(20));
-            nextEpisodeCard.animate().alpha(1f).translationY(0f).setDuration(350).start();
-            if (btnPlayNextNow != null) {
-                btnPlayNextNow.requestFocus();
-            }
-        }
-
-        mainHandler.removeCallbacks(countdownTickRunnable);
-        mainHandler.postDelayed(countdownTickRunnable, 1000);
-    }
-
-    private void launchNextEpisode() {
-        stopCountdown();
-        if (nextEpisodeCard != null) {
-            nextEpisodeCard.setVisibility(View.GONE);
-        }
-        // Mark current episode as 100% completed before advancing
-        saveCurrentPlaybackPosition(true);
-        if (player != null && player.hasNextMediaItem()) {
-            player.seekToNextMediaItem();
-            player.play();
-        }
-    }
-
-    private void dismissNextEpisodeCountdown() {
-        nextEpisodeDismissed = true;
-        stopCountdown();
-        if (nextEpisodeCard != null) {
-            nextEpisodeCard.animate().alpha(0f).translationY(dp(20)).setDuration(250).withEndAction(() -> {
-                if (nextEpisodeCard != null) nextEpisodeCard.setVisibility(View.GONE);
-            }).start();
-        }
-    }
-
-    private void stopCountdown() {
-        isCountdownActive = false;
-        mainHandler.removeCallbacks(countdownTickRunnable);
     }
 
     private MediaItem buildItem(String url, String title) {
@@ -2431,16 +2163,16 @@ public class PlayerActivity extends AppCompatActivity {
             }
 
             // 1. When Next Episode overlay is visible:
-            if (isCountdownActive && nextEpisodeCard != null && nextEpisodeCard.getVisibility() == View.VISIBLE) {
+            if (positionController.isCountdownActive && nextEpisodeCard != null && nextEpisodeCard.getVisibility() == View.VISIBLE) {
                 if (key == KeyEvent.KEYCODE_BACK || key == KeyEvent.KEYCODE_ESCAPE) {
-                    dismissNextEpisodeCountdown();
+                    positionController.dismissNextEpisodeCountdown();
                     return true;
                 }
                 if (key == KeyEvent.KEYCODE_DPAD_CENTER || key == KeyEvent.KEYCODE_ENTER || key == KeyEvent.KEYCODE_NUMPAD_ENTER) {
                     if (btnCancelNext != null && btnCancelNext.isFocused()) {
-                        dismissNextEpisodeCountdown();
+                        positionController.dismissNextEpisodeCountdown();
                     } else {
-                        launchNextEpisode();
+                        positionController.launchNextEpisode();
                     }
                     return true;
                 }
@@ -2461,11 +2193,11 @@ public class PlayerActivity extends AppCompatActivity {
             // 2. When Skip Intro is visible:
             if (skipIntroBtn != null && skipIntroBtn.getVisibility() == View.VISIBLE) {
                 if (key == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD || key == KeyEvent.KEYCODE_BUTTON_R1 || key == KeyEvent.KEYCODE_PROG_RED) {
-                    performSkipIntro();
+                    positionController.performSkipIntro();
                     return true;
                 }
                 if (key == KeyEvent.KEYCODE_BACK || key == KeyEvent.KEYCODE_ESCAPE) {
-                    introAutoHiddenForCurrent = true;
+                    positionController.introAutoHiddenForCurrent = true;
                     skipIntroBtn.setVisibility(View.GONE);
                     return true;
                 }
@@ -2474,7 +2206,7 @@ public class PlayerActivity extends AppCompatActivity {
                     return true;
                 }
                 if (skipIntroBtn.isFocused() && (key == KeyEvent.KEYCODE_DPAD_CENTER || key == KeyEvent.KEYCODE_ENTER || key == KeyEvent.KEYCODE_NUMPAD_ENTER)) {
-                    performSkipIntro();
+                    positionController.performSkipIntro();
                     return true;
                 }
             }
@@ -2485,7 +2217,7 @@ public class PlayerActivity extends AppCompatActivity {
                     hideOsdImmediately();
                     return true;
                 }
-                saveCurrentPlaybackPosition(false);
+                positionController.saveCurrentPlaybackPosition(false);
                 finish();
                 return true;
             }
@@ -3078,7 +2810,7 @@ public class PlayerActivity extends AppCompatActivity {
         if (pendingSeriesId != null && !pendingSeriesId.isEmpty()) {
             savedAudio = p.getString("audio_" + pendingSeriesId, p.getString("global_series_audio", null));
         } else if (!isLive) {
-            String curUrl = getCurrentPlayingUrl();
+            String curUrl = positionController.getCurrentPlayingUrl();
             if (!curUrl.isEmpty()) savedAudio = p.getString("vod_audio_" + curUrl, p.getString("global_vod_audio", null));
         }
 
@@ -3152,7 +2884,7 @@ public class PlayerActivity extends AppCompatActivity {
                         .putString("global_series_audio", saveVal)
                         .apply();
             } else if (!isLive) {
-                String curUrl = getCurrentPlayingUrl();
+                String curUrl = positionController.getCurrentPlayingUrl();
                 if (!curUrl.isEmpty()) {
                     p.edit().putString("vod_audio_" + curUrl, saveVal).apply();
                 }
@@ -3183,7 +2915,7 @@ public class PlayerActivity extends AppCompatActivity {
         if (pendingSeriesId != null && !pendingSeriesId.isEmpty()) {
             savedSub = p.getString("sub_" + pendingSeriesId, p.getString("global_series_sub", null));
         } else if (!isLive) {
-            String curUrl = getCurrentPlayingUrl();
+            String curUrl = positionController.getCurrentPlayingUrl();
             if (!curUrl.isEmpty()) savedSub = p.getString("vod_sub_" + curUrl, p.getString("global_vod_sub", null));
         }
 
@@ -3223,7 +2955,7 @@ public class PlayerActivity extends AppCompatActivity {
         }
 
         showStyledTrackSelectionDialog("💬 Sous-titres", "Sélectionnez vos sous-titres :", trackNames, selectedIndex, which -> {
-            String curUrl = getCurrentPlayingUrl();
+            String curUrl = positionController.getCurrentPlayingUrl();
 
             if (which == 0) {
                 player.setTrackSelectionParameters(
@@ -3291,10 +3023,10 @@ public class PlayerActivity extends AppCompatActivity {
 
     @Override
     protected void onStop() {
-        saveCurrentPlaybackPosition(false);
+        positionController.saveCurrentPlaybackPosition(false);
         super.onStop();
-        mainHandler.removeCallbacks(progressRunnable);
-        stopCountdown();
+        mainHandler.removeCallbacks(positionController.progressRunnable);
+        positionController.stopCountdown();
         releasePrefetchPlayer();
         if (player != null) {
             player.pause();
@@ -3303,11 +3035,11 @@ public class PlayerActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
-        saveCurrentPlaybackPosition(false);
+        positionController.saveCurrentPlaybackPosition(false);
         isPlayerActivityActive = false;
         super.onDestroy();
-        mainHandler.removeCallbacks(progressRunnable);
-        stopCountdown();
+        mainHandler.removeCallbacks(positionController.progressRunnable);
+        positionController.stopCountdown();
         osdHandler.removeCallbacks(hideOsdRunnable);
         zapHandler.removeCallbacks(hideZapRunnable);
         releasePrefetchPlayer();
