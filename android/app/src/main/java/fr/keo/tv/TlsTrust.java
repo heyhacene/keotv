@@ -205,6 +205,7 @@ public final class TlsTrust {
             }
             if (socket != null && socket.getInetAddress() != null) return socket.getInetAddress().getHostAddress();
         } catch (Exception ignored) {
+            // ignoré volontairement : lecture facultative de l'hôte distant sur socket
         }
         return null;
     }
@@ -217,6 +218,7 @@ public final class TlsTrust {
                 return engine.getPeerHost();
             }
         } catch (Exception ignored) {
+            // ignoré volontairement : lecture facultative de l'hôte distant sur moteur TLS
         }
         return null;
     }

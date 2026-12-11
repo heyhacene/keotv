@@ -202,7 +202,9 @@ public class UpdateManager {
         if (m.find()) {
             try {
                 return Integer.parseInt(m.group(1));
-            } catch (Exception ignored) {}
+            } catch (Exception ignored) {
+                // ignoré volontairement : numéro de build non entier dans le tag
+            }
         }
         return -1;
     }
@@ -380,7 +382,9 @@ public class UpdateManager {
                         public void run() {
                             try {
                                 if (progress.isShowing()) progress.dismiss();
-                            } catch (Throwable ignored) {}
+                            } catch (Throwable ignored) {
+                                // ignoré volontairement : fermeture sûre de la boîte de progression
+                            }
 
                             if (isActivitySafe(context)) {
                                 triggerPackageInstaller(context, finalApk);
@@ -390,7 +394,9 @@ public class UpdateManager {
 
                 } catch (final Exception e) {
                     if (conn != null) {
-                        try { conn.disconnect(); } catch (Throwable ignored) {}
+                        try { conn.disconnect(); } catch (Throwable ignored) {
+                            // ignoré volontairement : fermeture de la connexion HTTP après échec
+                        }
                     }
                     if (outputFile != null && outputFile.exists()) {
                         outputFile.delete();
@@ -400,7 +406,9 @@ public class UpdateManager {
                         public void run() {
                             try {
                                 if (progress.isShowing()) progress.dismiss();
-                            } catch (Throwable ignored) {}
+                            } catch (Throwable ignored) {
+                                // ignoré volontairement : fermeture sûre de la boîte de progression après erreur
+                            }
 
                             if (isActivitySafe(context)) {
                                 Toast.makeText(context, context.getString(R.string.ota_dl_error, LogSafe.redact(e.getMessage())), Toast.LENGTH_LONG).show();
