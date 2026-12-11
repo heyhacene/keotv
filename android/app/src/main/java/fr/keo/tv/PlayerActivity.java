@@ -128,7 +128,7 @@ public class PlayerActivity extends AppCompatActivity {
 
     ExoPlayer player;
     private MediaSession mediaSession;
-    private boolean singleStreamMode = false;
+    boolean singleStreamMode = false;
 
     // Rich EPG info overlay views
     LinearLayout epgOverlayCard;
@@ -150,23 +150,17 @@ public class PlayerActivity extends AppCompatActivity {
         }
     }
 
-    private final PlayerEpgOverlayController epgOverlayController = new PlayerEpgOverlayController(this);
+    final PlayerEpgOverlayController epgOverlayController = new PlayerEpgOverlayController(this);
 
-    // Zap prefetch: a hidden second ExoPlayer pre-buffers the adjacent channel so zapping is a surface swap
-    private ExoPlayer prefetchPlayer;
-    private int prefetchTargetIdx = -1;
-    private long prefetchPreparedAtMs = 0L;
-    private int lastZapDirection = 1;
-    private Player.Listener playerListener;
-    private static final long PREFETCH_MAX_AGE_MS = 20000L;
-    private final Runnable prefetchRunnable = () -> startPrefetch();
-    private PlayerView playerView;
+    Player.Listener playerListener;
+    PlayerView playerView;
     private LinearLayout osdContainer;
     final PlayerPositionController positionController = new PlayerPositionController(this);
     final PlayerErrorRetryController errorRetryController = new PlayerErrorRetryController(this);
     final PlayerTrackController trackController = new PlayerTrackController(this);
+    final PlayerZappingController zappingController = new PlayerZappingController(this);
     TextView badgeView;
-    private TextView titleView;
+    TextView titleView;
     private TextView indexView;
     TextView errorView;
     boolean isLive = true;
@@ -894,7 +888,7 @@ public class PlayerActivity extends AppCompatActivity {
         btnCenterRew.setOnClickListener(v -> {
             showOsd();
             if (isLive) {
-                zapPreviousChannel();
+                zappingController.zapPreviousChannel();
             } else {
                 seekRelative(-10000);
             }
@@ -971,7 +965,7 @@ public class PlayerActivity extends AppCompatActivity {
         btnCenterFwd.setOnClickListener(v -> {
             showOsd();
             if (isLive) {
-                zapNextChannel();
+                zappingController.zapNextChannel();
             } else {
                 seekRelative(10000);
             }
@@ -1366,9 +1360,9 @@ public class PlayerActivity extends AppCompatActivity {
                 // Swipe vertical: changement de chaîne STRICTEMENT en Live TV (jamais en Replay ni VOD)
                 if (isLive && !isReplayCascade && Math.abs(diffY) > Math.abs(diffX) && Math.abs(diffY) > dp(35)) {
                     if (diffY < 0) {
-                        zapNextChannel();
+                        zappingController.zapNextChannel();
                     } else {
-                        zapPreviousChannel();
+                        zappingController.zapPreviousChannel();
                     }
                     return true;
                 }
@@ -1582,7 +1576,7 @@ public class PlayerActivity extends AppCompatActivity {
 
         player.prepare();
         player.setPlayWhenReady(true);
-        scheduleZapPrefetch(1500);
+        zappingController.scheduleZapPrefetch(1500);
         trackController.applyLanguagePreferences();
         updateTitle();
         showOsd();
@@ -1603,7 +1597,7 @@ public class PlayerActivity extends AppCompatActivity {
         return String.format(Locale.US, "%02d:%02d", minutes, seconds);
     }
 
-    private void updateTitle() {
+    void updateTitle() {
         if (player == null) return;
         MediaItem current = player.getCurrentMediaItem();
         CharSequence title = current != null ? current.mediaMetadata.title : null;
@@ -1618,7 +1612,7 @@ public class PlayerActivity extends AppCompatActivity {
         }
     }
 
-    private void showOsd() {
+    void showOsd() {
         if (osdContainer == null) return;
         osdHandler.removeCallbacks(hideOsdRunnable);
         osdContainer.setVisibility(View.VISIBLE);
@@ -1805,11 +1799,11 @@ public class PlayerActivity extends AppCompatActivity {
 
                     // If center Rewind or Forward is focused:
                     if (btnCenterRew != null && btnCenterRew.isFocused()) {
-                        if (isLive) zapPreviousChannel(); else seekRelative(-10000);
+                        if (isLive) zappingController.zapPreviousChannel(); else seekRelative(-10000);
                         return true;
                     }
                     if (btnCenterFwd != null && btnCenterFwd.isFocused()) {
-                        if (isLive) zapNextChannel(); else seekRelative(10000);
+                        if (isLive) zappingController.zapNextChannel(); else seekRelative(10000);
                         return true;
                     }
 
@@ -1825,11 +1819,11 @@ public class PlayerActivity extends AppCompatActivity {
             // 5. LIVE TV D-PAD NAVIGATION (Up/Down always zap channels seamlessly, STRICTLY when live)
             if (isLive && !isReplayCascade && !singleStreamMode) {
                 if (key == KeyEvent.KEYCODE_DPAD_UP || key == KeyEvent.KEYCODE_CHANNEL_UP || key == KeyEvent.KEYCODE_PAGE_UP) {
-                    zapNextChannel();
+                    zappingController.zapNextChannel();
                     return true;
                 }
                 if (key == KeyEvent.KEYCODE_DPAD_DOWN || key == KeyEvent.KEYCODE_CHANNEL_DOWN || key == KeyEvent.KEYCODE_PAGE_DOWN) {
-                    zapPreviousChannel();
+                    zappingController.zapPreviousChannel();
                     return true;
                 }
             }
@@ -1901,188 +1895,6 @@ public class PlayerActivity extends AppCompatActivity {
         showOsd();
     }
 
-    private void zapNextChannel() {
-        zapChannel(1);
-    }
-
-    private void zapPreviousChannel() {
-        zapChannel(-1);
-    }
-
-    private void zapChannel(int direction) {
-        if (player == null || !isLive || isReplayCascade) return;
-        int total = player.getMediaItemCount();
-        if (total <= 1) {
-            String chName = (titleView != null && !TextUtils.isEmpty(titleView.getText()))
-                    ? titleView.getText().toString() : "";
-            showZapFeedback("Chaîne unique", chName.isEmpty() ? "Aucune autre chaîne" : chName);
-            showOsd();
-            return;
-        }
-        lastZapDirection = direction;
-        int currentIdx = player.getCurrentMediaItemIndex();
-        int targetIdx = computeZapTargetIndex(currentIdx, direction, total);
-
-        boolean swapped = trySwapToPrefetched(targetIdx);
-        if (!swapped) {
-            releasePrefetchPlayer();
-            player.seekToDefaultPosition(targetIdx);
-            player.prepare();
-            player.play();
-        }
-        updateTitle();
-        showOsd();
-        if (isLive && epgOverlayCard != null) {
-            epgOverlayController.updateEpgOverlayForIndex(targetIdx);
-        }
-        String channelName = (targetIdx < pendingTitles.size()) ? pendingTitles.get(targetIdx) : "";
-        showZapFeedback(direction > 0 ? "▲ Chaîne suivante" : "▼ Chaîne précédente", channelName);
-
-        // Pre-buffer the next likely channel (same direction) once the new one is on screen
-        scheduleZapPrefetch(swapped ? 400 : 1200);
-    }
-
-    // ---------------------------------------------------------------------------------------------
-    // Zap prefetch (live only): hidden second ExoPlayer pre-buffers the adjacent channel
-    // ---------------------------------------------------------------------------------------------
-    private void scheduleZapPrefetch(long delayMs) {
-        if (!isLive || isReplayCascade || singleStreamMode) return;
-        mainHandler.removeCallbacks(prefetchRunnable);
-        mainHandler.postDelayed(prefetchRunnable, delayMs);
-    }
-
-    private void releasePrefetchPlayer() {
-        mainHandler.removeCallbacks(prefetchRunnable);
-        if (prefetchPlayer != null) {
-            try {
-                prefetchPlayer.setVolume(0f);
-                prefetchPlayer.stop();
-                prefetchPlayer.clearMediaItems();
-                prefetchPlayer.release();
-            } catch (Exception ignored) {
-                // ignoré volontairement : arrêt et libération du lecteur de préchargement
-            }
-            prefetchPlayer = null;
-        }
-        prefetchTargetIdx = -1;
-    }
-
-    private void startPrefetch() {
-        if (player == null || !isLive || isReplayCascade || isFinishing() || singleStreamMode) return;
-        int total = player.getMediaItemCount();
-        if (total <= 1) return;
-        int targetIdx = computeZapTargetIndex(player.getCurrentMediaItemIndex(), lastZapDirection, total);
-        if (prefetchPlayer != null && prefetchTargetIdx == targetIdx) return; // already warm
-
-        releasePrefetchPlayer();
-        try {
-            DataSource.Factory httpFactory = TlsTrust.createHttpDataSourceFactory(pendingUserAgent, 6000, 8000);
-            // Small buffer: we only want the connection open + first segments, not a deep buffer
-            DefaultLoadControl lc = new DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(1500, 4000, 500, 1000)
-                    .build();
-            DefaultExtractorsFactory preExtractorsFactory = new DefaultExtractorsFactory()
-                    .setTsExtractorFlags(DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES | DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS)
-                    .setTsExtractorMode(TsExtractor.MODE_SINGLE_PMT);
-            final ExoPlayer pre = new ExoPlayer.Builder(this)
-                    .setLoadControl(lc)
-                    .setMediaSourceFactory(new DefaultMediaSourceFactory(httpFactory, preExtractorsFactory)
-                            .setLoadErrorHandlingPolicy(new DefaultLoadErrorHandlingPolicy(1)))
-                    .build();
-
-            List<MediaItem> items = new ArrayList<>();
-            for (int i = 0; i < pendingUrls.size(); i++) {
-                String title = i < pendingTitles.size() ? pendingTitles.get(i) : "";
-                items.add(errorRetryController.buildItem(pendingUrls.get(i), title));
-            }
-            pre.setMediaItems(items, targetIdx, C.TIME_UNSET);
-            // Explicitly disable AUDIO track decoding on prefetch so it NEVER outputs sound or holds audio sinks
-            pre.setTrackSelectionParameters(
-                    pre.getTrackSelectionParameters()
-                            .buildUpon()
-                            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
-                            .build()
-            );
-            pre.setVolume(0f);
-            pre.addListener(new Player.Listener() {
-                @Override
-                public void onPlaybackStateChanged(int state) {
-                    if (state == Player.STATE_READY && pre == prefetchPlayer) {
-                        prefetchPreparedAtMs = android.os.SystemClock.elapsedRealtime();
-                    }
-                }
-
-                @Override
-                public void onPlayerError(PlaybackException error) {
-                    // Broken stream: drop it silently, the normal zap path will handle (and report) it
-                    if (pre == prefetchPlayer) {
-                        releasePrefetchPlayer();
-                    }
-                }
-            });
-            pre.setPlayWhenReady(false); // buffer only, never plays audio
-            pre.prepare();
-            prefetchPlayer = pre;
-            prefetchTargetIdx = targetIdx;
-            prefetchPreparedAtMs = 0L;
-        } catch (Exception e) {
-            releasePrefetchPlayer();
-        }
-    }
-
-    /** Swaps the visible player for the already-buffered prefetch player. Returns false if not usable. */
-    private boolean trySwapToPrefetched(int targetIdx) {
-        if (prefetchPlayer == null || prefetchTargetIdx != targetIdx || playerListener == null) return false;
-        if (prefetchPlayer.getPlaybackState() != Player.STATE_READY) return false;
-        long age = android.os.SystemClock.elapsedRealtime() - prefetchPreparedAtMs;
-        if (prefetchPreparedAtMs == 0L || age > PREFETCH_MAX_AGE_MS) return false; // stale live data
-
-        final ExoPlayer old = player;
-        final ExoPlayer next = prefetchPlayer;
-        prefetchPlayer = null;
-        prefetchTargetIdx = -1;
-        mainHandler.removeCallbacks(prefetchRunnable);
-
-        try {
-            // Mute and stop old player immediately so its audio never overlaps
-            if (old != null) {
-                try {
-                    old.removeListener(playerListener);
-                    old.setVolume(0f);
-                    old.stop();
-                } catch (Exception ignored) {
-                    // ignoré volontairement : arrêt de l'ancien lecteur lors du basculement
-                }
-            }
-            // Re-enable audio on the promoted player
-            next.setTrackSelectionParameters(
-                    next.getTrackSelectionParameters()
-                            .buildUpon()
-                            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
-                            .build()
-            );
-            next.setVolume(1f);
-            next.addListener(playerListener);
-            player = next;
-            playerView.setPlayer(next);
-            next.setPlayWhenReady(true);
-            if (errorView != null) errorView.setVisibility(View.GONE);
-            trackController.applyLanguagePreferences();
-            // Release the previous player immediately
-            if (old != null) {
-                try {
-                    old.clearMediaItems();
-                    old.release();
-                } catch (Exception ignored) {
-                    // ignoré volontairement : libération de l'ancien lecteur après basculement
-                }
-            }
-            return true;
-        } catch (Exception e) {
-            return false;
-        }
-    }
-
     private void updatePlayPauseButtonIcon() {
         if (btnCenterPlayPause != null) {
             boolean playing = player != null && player.isPlaying();
@@ -2147,7 +1959,7 @@ public class PlayerActivity extends AppCompatActivity {
         super.onStop();
         mainHandler.removeCallbacks(positionController.progressRunnable);
         positionController.stopCountdown();
-        releasePrefetchPlayer();
+        zappingController.releasePrefetchPlayer();
         if (player != null) {
             player.pause();
         }
@@ -2162,7 +1974,7 @@ public class PlayerActivity extends AppCompatActivity {
         positionController.stopCountdown();
         osdHandler.removeCallbacks(hideOsdRunnable);
         zapHandler.removeCallbacks(hideZapRunnable);
-        releasePrefetchPlayer();
+        zappingController.releasePrefetchPlayer();
         epgOverlayController.shutdown();
         if (mediaSession != null) {
             try {
