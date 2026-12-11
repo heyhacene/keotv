@@ -3,7 +3,6 @@ package fr.keo.tv;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
-import org.junit.Ignore;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
@@ -130,7 +129,6 @@ public class M3uAndXtreamEdgeCasesTest {
         assertTrue(res.liveCategories.get(0).isAdult);
     }
 
-    @Ignore("Bug détecté dans M3uClient.findExtInfTitleComma : recherche la DERNIÈRE virgule hors guillemets au lieu de la PREMIÈRE après #EXTINF, ce qui tronque tout titre contenant une virgule (ex: 'Le Bon, La Brute et le Truand' devient 'La Brute et le Truand').")
     @Test
     public void m3uTitleContainingCommaIsNotTruncated() {
         String sample = "#EXTM3U\n"

@@ -221,16 +221,15 @@ public final class M3uClient {
 
     private static int findExtInfTitleComma(String line) {
         boolean inQuotes = false;
-        int lastCommaOutsideQuotes = -1;
         for (int i = 0; i < line.length(); i++) {
             char c = line.charAt(i);
             if (c == '"') {
                 inQuotes = !inQuotes;
             } else if (c == ',' && !inQuotes) {
-                lastCommaOutsideQuotes = i;
+                return i;
             }
         }
-        return lastCommaOutsideQuotes;
+        return -1;
     }
 
     private static boolean isVodStream(String url, String groupTitle) {
