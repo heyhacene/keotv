@@ -581,7 +581,7 @@ public class XtreamClient {
         });
     }
 
-    private static String describeSyncError(Throwable t) {
+    static String describeSyncError(Throwable t) {
         if (t instanceof java.net.SocketTimeoutException) return "le serveur a mis trop de temps à répondre";
         if (t instanceof OutOfMemoryError) return "mémoire insuffisante sur cet appareil";
         String m = t.getMessage();
@@ -897,7 +897,7 @@ public class XtreamClient {
         return text;
     }
 
-    private static List<EpgProgram> parseEpgListingsFromJson(String jsonStr, SimpleDateFormat sdf) {
+    static List<EpgProgram> parseEpgListingsFromJson(String jsonStr, SimpleDateFormat sdf) {
         List<EpgProgram> list = new ArrayList<>();
         if (jsonStr == null || jsonStr.trim().isEmpty()) return list;
         try {

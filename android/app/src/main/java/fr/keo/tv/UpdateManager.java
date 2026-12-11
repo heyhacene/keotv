@@ -25,6 +25,7 @@ import com.google.gson.JsonParser;
 import java.io.BufferedInputStream;
 import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -44,6 +45,18 @@ public class UpdateManager {
     private static final String RELEASES_API = "https://api.github.com/repos/heyhacene/keotv/releases/latest";
     private static final ExecutorService executor = Executors.newSingleThreadExecutor();
     private static final Handler mainHandler = new Handler(Looper.getMainLooper());
+
+    static final class ReleaseInfo {
+        final int remoteBuild;
+        final String apkUrl;
+        final String sha256Url;
+
+        ReleaseInfo(int remoteBuild, String apkUrl, String sha256Url) {
+            this.remoteBuild = remoteBuild;
+            this.apkUrl = apkUrl;
+            this.sha256Url = sha256Url;
+        }
+    }
 
     private static boolean isActivitySafe(Context context) {
         if (context instanceof Activity) {
@@ -102,61 +115,10 @@ public class UpdateManager {
                     reader.close();
                     conn.disconnect();
 
-                    JsonObject releaseObj = JsonParser.parseString(sb.toString()).getAsJsonObject();
-                    String tagName = releaseObj.has("tag_name") ? releaseObj.get("tag_name").getAsString() : "";
-                    String releaseName = releaseObj.has("name") ? releaseObj.get("name").getAsString() : "";
-
-                    int remoteBuild = extractBuildNumber(tagName);
-                    if (remoteBuild <= 0) {
-                        remoteBuild = extractBuildNumber(releaseName);
-                    }
-
-                    String apkDownloadUrl = null;
-                    String apkAssetName = null;
-                    String exactShaUrl = null;
-                    String buildShaUrl = null;
-                    String genericShaUrl = null;
-                    if (releaseObj.has("assets") && releaseObj.get("assets").isJsonArray()) {
-                        JsonArray assets = releaseObj.getAsJsonArray("assets");
-                        for (JsonElement el : assets) {
-                            if (!el.isJsonObject()) continue;
-                            JsonObject asset = el.getAsJsonObject();
-                            String name = asset.has("name") ? asset.get("name").getAsString() : "";
-                            String downloadUrl = asset.has("browser_download_url") ? asset.get("browser_download_url").getAsString() : null;
-                            if (downloadUrl == null || !downloadUrl.startsWith("https://")) continue;
-
-                            String lower = name.toLowerCase(Locale.ROOT);
-                            if (lower.endsWith(".apk")) {
-                                if (apkDownloadUrl == null || name.startsWith("KeoTV-Build-")) {
-                                    apkDownloadUrl = downloadUrl;
-                                    apkAssetName = name;
-                                }
-                            } else if (lower.endsWith(".sha256")) {
-                                if (name.startsWith("KeoTV-Build-")) {
-                                    buildShaUrl = downloadUrl;
-                                } else if ("KeoTV.apk.sha256".equalsIgnoreCase(name)) {
-                                    genericShaUrl = downloadUrl;
-                                }
-                            }
-                        }
-                        if (apkAssetName != null) {
-                            String wanted = apkAssetName + ".sha256";
-                            for (JsonElement el : assets) {
-                                if (!el.isJsonObject()) continue;
-                                JsonObject asset = el.getAsJsonObject();
-                                String name = asset.has("name") ? asset.get("name").getAsString() : "";
-                                String downloadUrl = asset.has("browser_download_url") ? asset.get("browser_download_url").getAsString() : null;
-                                if (downloadUrl != null && downloadUrl.startsWith("https://") && wanted.equalsIgnoreCase(name)) {
-                                    exactShaUrl = downloadUrl;
-                                    break;
-                                }
-                            }
-                        }
-                    }
-
-                    final int finalRemoteBuild = remoteBuild;
-                    final String finalApkUrl = apkDownloadUrl;
-                    final String finalShaUrl = exactShaUrl != null ? exactShaUrl : (buildShaUrl != null ? buildShaUrl : genericShaUrl);
+                    ReleaseInfo release = parseReleaseJson(sb.toString());
+                    final int finalRemoteBuild = release.remoteBuild;
+                    final String finalApkUrl = release.apkUrl;
+                    final String finalShaUrl = release.sha256Url;
 
                     mainHandler.post(new Runnable() {
                         @Override
@@ -164,7 +126,7 @@ public class UpdateManager {
                             if (!isActivitySafe(context)) return;
 
                             try {
-                                if (finalRemoteBuild > currentBuild && finalApkUrl != null) {
+                                if (isUpdateAvailable(currentBuild, finalRemoteBuild, finalApkUrl)) {
                                     showUpdateAvailableDialog(context, currentBuild, finalRemoteBuild, finalApkUrl, finalShaUrl);
                                 } else if (manualCheck) {
                                     new AlertDialog.Builder(context)
@@ -193,6 +155,74 @@ public class UpdateManager {
                 }
             }
         });
+    }
+
+    static ReleaseInfo parseReleaseJson(String jsonBody) {
+        if (jsonBody == null || jsonBody.trim().isEmpty()) {
+            return new ReleaseInfo(-1, null, null);
+        }
+        JsonObject releaseObj = JsonParser.parseString(jsonBody).getAsJsonObject();
+        String tagName = releaseObj.has("tag_name") && !releaseObj.get("tag_name").isJsonNull()
+                ? releaseObj.get("tag_name").getAsString() : "";
+        String releaseName = releaseObj.has("name") && !releaseObj.get("name").isJsonNull()
+                ? releaseObj.get("name").getAsString() : "";
+
+        int remoteBuild = extractBuildNumber(tagName);
+        if (remoteBuild <= 0) {
+            remoteBuild = extractBuildNumber(releaseName);
+        }
+
+        String apkDownloadUrl = null;
+        String apkAssetName = null;
+        String exactShaUrl = null;
+        String buildShaUrl = null;
+        String genericShaUrl = null;
+        if (releaseObj.has("assets") && releaseObj.get("assets").isJsonArray()) {
+            JsonArray assets = releaseObj.getAsJsonArray("assets");
+            for (JsonElement el : assets) {
+                if (!el.isJsonObject()) continue;
+                JsonObject asset = el.getAsJsonObject();
+                String name = asset.has("name") && !asset.get("name").isJsonNull() ? asset.get("name").getAsString() : "";
+                String downloadUrl = asset.has("browser_download_url") && !asset.get("browser_download_url").isJsonNull()
+                        ? asset.get("browser_download_url").getAsString() : null;
+                if (downloadUrl == null || !downloadUrl.startsWith("https://")) continue;
+
+                String lower = name.toLowerCase(Locale.ROOT);
+                if (lower.endsWith(".apk")) {
+                    if (apkDownloadUrl == null || name.startsWith("KeoTV-Build-")) {
+                        apkDownloadUrl = downloadUrl;
+                        apkAssetName = name;
+                    }
+                } else if (lower.endsWith(".sha256")) {
+                    if (name.startsWith("KeoTV-Build-")) {
+                        buildShaUrl = downloadUrl;
+                    } else if ("KeoTV.apk.sha256".equalsIgnoreCase(name)) {
+                        genericShaUrl = downloadUrl;
+                    }
+                }
+            }
+            if (apkAssetName != null) {
+                String wanted = apkAssetName + ".sha256";
+                for (JsonElement el : assets) {
+                    if (!el.isJsonObject()) continue;
+                    JsonObject asset = el.getAsJsonObject();
+                    String name = asset.has("name") && !asset.get("name").isJsonNull() ? asset.get("name").getAsString() : "";
+                    String downloadUrl = asset.has("browser_download_url") && !asset.get("browser_download_url").isJsonNull()
+                            ? asset.get("browser_download_url").getAsString() : null;
+                    if (downloadUrl != null && downloadUrl.startsWith("https://") && wanted.equalsIgnoreCase(name)) {
+                        exactShaUrl = downloadUrl;
+                        break;
+                    }
+                }
+            }
+        }
+
+        String shaUrl = exactShaUrl != null ? exactShaUrl : (buildShaUrl != null ? buildShaUrl : genericShaUrl);
+        return new ReleaseInfo(remoteBuild, apkDownloadUrl, shaUrl);
+    }
+
+    static boolean isUpdateAvailable(int currentBuild, int remoteBuild, String apkUrl) {
+        return remoteBuild > currentBuild && apkUrl != null && !apkUrl.isEmpty();
     }
 
     static int extractBuildNumber(String text) {
@@ -298,12 +328,40 @@ public class UpdateManager {
         }
     }
 
-    private static String bytesToHex(byte[] bytes) {
+    static String bytesToHex(byte[] bytes) {
         StringBuilder sb = new StringBuilder(bytes.length * 2);
         for (byte b : bytes) {
             sb.append(String.format(Locale.ROOT, "%02x", b & 0xff));
         }
         return sb.toString();
+    }
+
+    static String computeFileSha256(File file) throws Exception {
+        MessageDigest sha256 = MessageDigest.getInstance("SHA-256");
+        try (InputStream in = new BufferedInputStream(new FileInputStream(file))) {
+            byte[] buffer = new byte[16384];
+            int count;
+            while ((count = in.read(buffer)) != -1) {
+                sha256.update(buffer, 0, count);
+            }
+        }
+        return bytesToHex(sha256.digest());
+    }
+
+    static void verifyApkSha256OrDelete(File apkFile, String actualHash, String expectedHash) throws SecurityException {
+        if (actualHash == null || expectedHash == null || actualHash.isEmpty() || expectedHash.isEmpty()
+                || !MessageDigest.isEqual(
+                        actualHash.toLowerCase(Locale.ROOT).getBytes(StandardCharsets.UTF_8),
+                        expectedHash.toLowerCase(Locale.ROOT).getBytes(StandardCharsets.UTF_8))) {
+            if (apkFile != null && apkFile.exists()) {
+                apkFile.delete();
+            }
+            throw new SecurityException("Vérification d'intégrité SHA-256 échouée : fichier altéré ou corrompu.");
+        }
+    }
+
+    static boolean isValidApkFile(File apkFile) {
+        return apkFile != null && apkFile.exists() && apkFile.length() >= 100000;
     }
 
     private static void downloadAndInstallApk(final Context context, final String downloadUrl, final String sha256Url, final int newBuild) {
@@ -369,12 +427,7 @@ public class UpdateManager {
                     conn = null;
 
                     String actualHash = bytesToHex(sha256.digest());
-                    if (!MessageDigest.isEqual(
-                            actualHash.getBytes(StandardCharsets.UTF_8),
-                            expectedHash.getBytes(StandardCharsets.UTF_8))) {
-                        if (outputFile.exists()) outputFile.delete();
-                        throw new SecurityException("Vérification d'intégrité SHA-256 échouée : fichier altéré ou corrompu.");
-                    }
+                    verifyApkSha256OrDelete(outputFile, actualHash, expectedHash);
 
                     final File finalApk = outputFile;
                     mainHandler.post(new Runnable() {
@@ -423,7 +476,7 @@ public class UpdateManager {
     private static void triggerPackageInstaller(final Context context, final File apkFile) {
         if (!isActivitySafe(context)) return;
 
-        if (apkFile == null || !apkFile.exists() || apkFile.length() < 100000) {
+        if (!isValidApkFile(apkFile)) {
             postToast(context, "Erreur : fichier de mise à jour invalide");
             return;
         }

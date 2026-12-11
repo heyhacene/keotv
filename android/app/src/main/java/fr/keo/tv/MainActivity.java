@@ -1238,11 +1238,8 @@ public class MainActivity extends AppCompatActivity {
                 String oldZone = detectFocusZone(oldFocus);
 
                 if (newFocus == btnNavLive) {
-                    long now = System.currentTimeMillis();
-                    boolean intentional = (now - lastIntentionalSidebarFocusMs < 350L)
-                            || "sidebar".equals(oldZone)
-                            || "header".equals(oldZone);
-                    if (!intentional && !"sidebar".equals(lastValidFocusZone)) {
+                    if (RemoteNavigationLogic.shouldBlockUnexpectedNavLiveFocus(
+                            System.currentTimeMillis(), lastIntentionalSidebarFocusMs, oldZone, lastValidFocusZone)) {
                         isRestoringFocusGuard = true;
                         try {
                             restoreFocusToZone(lastValidFocusZone);
@@ -1307,33 +1304,29 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         if (categoriesAdapter != null && categoriesAdapter.getItemCount() > 0) {
-            int catIdx = Math.max(0, Math.min(snap.categoryPos, categoriesAdapter.getItemCount() - 1));
+            int matchedCat = -1;
             if (snap.categoryId != null) {
                 for (int i = 0; i < categoriesAdapter.items.size(); i++) {
                     KeoDatabase.CategoryItem c = categoriesAdapter.items.get(i);
                     if (c != null && snap.categoryId.equals(c.id)) {
-                        catIdx = i;
+                        matchedCat = i;
                         break;
                     }
                 }
             }
-            categoriesAdapter.setSelectedPos(catIdx);
+            categoriesAdapter.setSelectedPos(RemoteNavigationLogic.clampSelectionIndex(
+                    snap.categoryPos, matchedCat, categoriesAdapter.getItemCount()));
         }
         if (channelsAdapter != null && channelsAdapter.getItemCount() > 0) {
-            int chIdx = Math.max(0, Math.min(snap.channelPos, channelsAdapter.getItemCount() - 1));
-            if (snap.channelId != null) {
-                int found = channelsAdapter.getPositionForId(snap.channelId);
-                if (found != -1) chIdx = found;
-            }
-            channelsAdapter.setSelectedPos(chIdx);
+            int matchedCh = (snap.channelId != null) ? channelsAdapter.getPositionForId(snap.channelId) : -1;
+            channelsAdapter.setSelectedPos(RemoteNavigationLogic.clampSelectionIndex(
+                    snap.channelPos, matchedCh, channelsAdapter.getItemCount()));
         }
         if (searchResultsAdapter != null && searchResultsAdapter.getItemCount() > 0) {
-            int srIdx = Math.max(0, Math.min(snap.searchResultPos, searchResultsAdapter.getItemCount() - 1));
-            if (snap.channelId != null && "search".equals(snap.section)) {
-                int found = searchResultsAdapter.getPositionForId(snap.channelId);
-                if (found != -1) srIdx = found;
-            }
-            searchResultsAdapter.setSelectedPos(srIdx);
+            int matchedSr = (snap.channelId != null && "search".equals(snap.section))
+                    ? searchResultsAdapter.getPositionForId(snap.channelId) : -1;
+            searchResultsAdapter.setSelectedPos(RemoteNavigationLogic.clampSelectionIndex(
+                    snap.searchResultPos, matchedSr, searchResultsAdapter.getItemCount()));
         }
 
         final Runnable applyFocus = () -> {
@@ -2143,30 +2136,13 @@ public class MainActivity extends AppCompatActivity {
                 span = (findViewById(R.id.sidebar) != null ? 5 : 3);
             }
         }
-        int lastRowStart = isVod ? ((totalCount - 1) - ((totalCount - 1) % span)) : (totalCount - 1);
-
-        if (currentPos < lastRowStart) {
-            int nextPos = Math.min(currentPos + span, totalCount - 1);
-            lastBottomReachedTime = 0;
-            focusRecyclerViewItem(targetRv, nextPos);
-            return true; // Strictly consume! Focus must NEVER leak out of channels!
-        }
-
-        // In search mode or if targetRv is recyclerSearchResults: stay on last item, do not loop
-        if (targetRv == recyclerSearchResults || "search".equals(currentType)) {
-            return true;
-        }
-
-        // At bottom boundary: pause before wrapping around to top
-        long now = System.currentTimeMillis();
-        if (lastBottomReachedTime == 0 || (now - lastBottomReachedTime > 2500)) {
-            lastBottomReachedTime = now;
-            return true; // Pause at bottom boundary
-        }
-        if (now - lastBottomReachedTime >= CAROUSEL_PAUSE_MS) {
-            lastBottomReachedTime = 0;
-            int targetPos = isVod ? Math.min(currentPos % span, totalCount - 1) : 0;
-            focusRecyclerViewItem(targetRv, targetPos);
+        boolean isSearchMode = (targetRv == recyclerSearchResults || "search".equals(currentType));
+        RemoteNavigationLogic.CarouselStep step = RemoteNavigationLogic.stepCarouselDown(
+                currentPos, totalCount, span, isVod, isSearchMode,
+                lastBottomReachedTime, System.currentTimeMillis());
+        lastBottomReachedTime = step.newBoundaryTimeMs;
+        if (step.targetIndex >= 0) {
+            focusRecyclerViewItem(targetRv, step.targetIndex);
         }
         return true;
     }
@@ -2190,34 +2166,19 @@ public class MainActivity extends AppCompatActivity {
             }
         }
 
-        if (currentPos >= span) {
-            int prevPos = Math.max(0, currentPos - span);
-            lastTopReachedTime = 0;
-            focusRecyclerViewItem(targetRv, prevPos);
-            return true; // Strictly consume! Focus must NEVER leak out of channels!
-        }
-
-        // If in search mode, pressing UP from top row should focus the active search filter or search input!
-        if (targetRv == recyclerSearchResults || "search".equals(currentType)) {
+        boolean isSearchMode = (targetRv == recyclerSearchResults || "search".equals(currentType));
+        boolean liveSearchVisible = (layoutLiveHeader != null && layoutLiveHeader.getVisibility() == View.VISIBLE
+                && etSearch != null && etSearch.getVisibility() == View.VISIBLE);
+        RemoteNavigationLogic.CarouselStep step = RemoteNavigationLogic.stepCarouselUp(
+                currentPos, totalCount, span, isVod, isSearchMode, liveSearchVisible,
+                lastTopReachedTime, System.currentTimeMillis());
+        lastTopReachedTime = step.newBoundaryTimeMs;
+        if (step.focusSearchFilter) {
             focusSearchFilterOrInput();
-            return true;
-        }
-
-        // At top boundary: pause before wrapping around to bottom (or reaching live search bar)
-        long now = System.currentTimeMillis();
-        if (lastTopReachedTime == 0 || (now - lastTopReachedTime > 2500)) {
-            lastTopReachedTime = now;
-            return true; // Pause at top boundary
-        }
-        if (now - lastTopReachedTime >= CAROUSEL_PAUSE_MS) {
-            lastTopReachedTime = 0;
-            if (!isVod && layoutLiveHeader != null && layoutLiveHeader.getVisibility() == View.VISIBLE && etSearch != null && etSearch.getVisibility() == View.VISIBLE) {
-                etSearch.requestFocus();
-                return true;
-            }
-            int lastRowStart = isVod ? ((totalCount - 1) - ((totalCount - 1) % span)) : (totalCount - 1);
-            int targetPos = isVod ? Math.min(lastRowStart + (currentPos % span), totalCount - 1) : (totalCount - 1);
-            focusRecyclerViewItem(targetRv, targetPos);
+        } else if (step.focusLiveSearch && etSearch != null) {
+            etSearch.requestFocus();
+        } else if (step.targetIndex >= 0) {
+            focusRecyclerViewItem(targetRv, step.targetIndex);
         }
         return true;
     }
@@ -2287,22 +2248,11 @@ public class MainActivity extends AppCompatActivity {
     boolean handleCategoryCarouselDown(int currentPos, int totalCount) {
         if (totalCount <= 0) return true;
         lastCategoryTopTime = 0;
-
-        if (currentPos < totalCount - 1) {
-            lastCategoryBottomTime = 0;
-            focusRecyclerViewItem(recyclerCategories, currentPos + 1);
-            return true; // Strictly consume! Focus stays firmly in bouquets!
-        }
-
-        // At bottom boundary: pause before wrapping around to top
-        long now = System.currentTimeMillis();
-        if (lastCategoryBottomTime == 0 || (now - lastCategoryBottomTime > 2500)) {
-            lastCategoryBottomTime = now;
-            return true; // Pause at bottom boundary
-        }
-        if (now - lastCategoryBottomTime >= CAROUSEL_PAUSE_MS) {
-            lastCategoryBottomTime = 0;
-            focusRecyclerViewItem(recyclerCategories, 0);
+        RemoteNavigationLogic.CarouselStep step = RemoteNavigationLogic.stepCategoryCarouselDown(
+                currentPos, totalCount, lastCategoryBottomTime, System.currentTimeMillis());
+        lastCategoryBottomTime = step.newBoundaryTimeMs;
+        if (step.targetIndex >= 0) {
+            focusRecyclerViewItem(recyclerCategories, step.targetIndex);
         }
         return true;
     }
@@ -2310,22 +2260,11 @@ public class MainActivity extends AppCompatActivity {
     boolean handleCategoryCarouselUp(int currentPos, int totalCount) {
         if (totalCount <= 0) return true;
         lastCategoryBottomTime = 0;
-
-        if (currentPos > 0) {
-            lastCategoryTopTime = 0;
-            focusRecyclerViewItem(recyclerCategories, currentPos - 1);
-            return true; // Strictly consume! Focus stays firmly in bouquets!
-        }
-
-        // At top boundary: pause before wrapping around to bottom (bidirectional bouquet carousel)
-        long now = System.currentTimeMillis();
-        if (lastCategoryTopTime == 0 || (now - lastCategoryTopTime > 2500)) {
-            lastCategoryTopTime = now;
-            return true; // Pause at top boundary
-        }
-        if (now - lastCategoryTopTime >= CAROUSEL_PAUSE_MS) {
-            lastCategoryTopTime = 0;
-            focusRecyclerViewItem(recyclerCategories, totalCount - 1);
+        RemoteNavigationLogic.CarouselStep step = RemoteNavigationLogic.stepCategoryCarouselUp(
+                currentPos, totalCount, lastCategoryTopTime, System.currentTimeMillis());
+        lastCategoryTopTime = step.newBoundaryTimeMs;
+        if (step.targetIndex >= 0) {
+            focusRecyclerViewItem(recyclerCategories, step.targetIndex);
         }
         return true;
     }

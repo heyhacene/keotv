@@ -125,15 +125,19 @@ public final class TlsTrust {
             sc.init(null, new TrustManager[]{tm}, null);
             hostAwareTrustManager = tm;
             hostAwareSocketFactory = sc.getSocketFactory();
-            hostAwareVerifier = new HostnameVerifier() {
-                @Override
-                public boolean verify(String hostname, SSLSession session) {
-                    return isTrusted(hostname) || systemVerifier.verify(hostname, session);
-                }
-            };
+            hostAwareVerifier = createHostAwareVerifier(systemVerifier);
         } catch (Exception e) {
             LogSafe.e(TAG, "Initialisation TLS ciblée impossible", e);
         }
+    }
+
+    static HostnameVerifier createHostAwareVerifier(final HostnameVerifier systemVerifier) {
+        return new HostnameVerifier() {
+            @Override
+            public boolean verify(String hostname, SSLSession session) {
+                return isTrusted(hostname) || (systemVerifier != null && systemVerifier.verify(hostname, session));
+            }
+        };
     }
 
     public static boolean isTrusted(String host) {
@@ -224,7 +228,7 @@ public final class TlsTrust {
     }
 
     /** Vérifie normalement avec le système ; n'accepte un certificat invalide que pour un serveur approuvé. */
-    private static final class HostAwareTrustManager extends X509ExtendedTrustManager {
+    static final class HostAwareTrustManager extends X509ExtendedTrustManager {
         private final X509TrustManager delegate;
 
         HostAwareTrustManager(X509TrustManager delegate) {
