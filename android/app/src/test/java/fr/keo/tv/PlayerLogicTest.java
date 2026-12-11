@@ -3,7 +3,6 @@ package fr.keo.tv;
 import androidx.media3.common.C;
 import androidx.media3.common.MimeTypes;
 
-import org.junit.Ignore;
 import org.junit.Test;
 
 import java.text.SimpleDateFormat;
@@ -107,10 +106,12 @@ public class PlayerLogicTest {
         assertArrayEquals(new String[]{"spa"}, PlayerActivity.resolvePreferredSubtitleLanguages("SPA"));
     }
 
-    @Ignore("Bug détecté dans PlayerActivity.resolvePreferredAudioLanguages (et applyLanguagePreferences d'origine) : 'vostfr' contient la sous-chaîne 'fr' testée avant 'vo', ce qui sélectionne l'audio français au lieu de la version originale.")
     @Test
     public void preferredAudioLanguageVostfrSelectsOriginalNotFrench() {
         assertArrayEquals(new String[]{"eng", "en", "original", "und"}, PlayerActivity.resolvePreferredAudioLanguages("VOSTFR"));
+        assertArrayEquals(new String[]{"fra", "fre", "fr"}, PlayerActivity.resolvePreferredAudioLanguages("French"));
+        assertTrue(PlayerActivity.matchesAudioTrackPref("VOSTFR", "eng", ""));
+        assertFalse(PlayerActivity.matchesAudioTrackPref("VOSTFR", "fra", "French"));
     }
 
     @Test

@@ -224,10 +224,13 @@ public class PlayerActivity extends AppCompatActivity {
     static String[] resolvePreferredAudioLanguages(String audioPref) {
         if (audioPref == null || audioPref.trim().isEmpty()) return null;
         String lower = audioPref.trim().toLowerCase(Locale.ROOT);
+        if (lower.contains("vo")) {
+            return new String[]{"eng", "en", "original", "und"};
+        }
         if (lower.contains("vf") || lower.contains("fr")) {
             return new String[]{"fra", "fre", "fr"};
         }
-        if (lower.contains("vo") || lower.contains("en") || lower.contains("eng")) {
+        if (lower.contains("en") || lower.contains("eng")) {
             return new String[]{"eng", "en", "original", "und"};
         }
         return new String[]{lower};
@@ -256,16 +259,20 @@ public class PlayerActivity extends AppCompatActivity {
         String lower = audioPref.toLowerCase(Locale.ROOT);
         String lang = trackLang != null ? trackLang.toLowerCase(Locale.ROOT) : "";
         String label = trackLabel != null ? trackLabel.toLowerCase(Locale.ROOT) : "";
-        boolean matches = (!lang.isEmpty() && (lang.contains(lower) || lower.contains(lang)))
-                || (!label.isEmpty() && (label.contains(lower) || lower.contains(label)));
-        if ((lower.contains("vo") || lower.contains("en"))
-                && (lang.contains("en") || lang.contains("eng") || label.contains("eng") || label.contains("english"))) {
-            matches = true;
-        } else if ((lower.contains("vf") || lower.contains("fr"))
-                && (lang.contains("fr") || lang.contains("fre") || lang.contains("fra") || label.contains("french") || label.contains("francais"))) {
-            matches = true;
+        if (lower.contains("vo")) {
+            return lang.contains("en") || lang.contains("eng") || "und".equals(lang)
+                    || label.contains("eng") || label.contains("english") || label.contains("original");
         }
-        return matches;
+        if (lower.contains("vf") || lower.contains("fr")) {
+            return lang.contains("fr") || lang.contains("fre") || lang.contains("fra")
+                    || label.contains("french") || label.contains("francais") || label.contains("français");
+        }
+        if (lower.contains("en")) {
+            return lang.contains("en") || lang.contains("eng")
+                    || label.contains("eng") || label.contains("english");
+        }
+        return (!lang.isEmpty() && (lang.contains(lower) || lower.contains(lang)))
+                || (!label.isEmpty() && (label.contains(lower) || lower.contains(label)));
     }
 
     static boolean matchesSubtitleTrackPref(String subPref, String trackLang, String trackLabel) {
