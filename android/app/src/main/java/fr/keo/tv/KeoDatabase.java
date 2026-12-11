@@ -24,6 +24,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
 
     private final KeoSettingsDao settingsDao = new KeoSettingsDao(this);
     private final KeoPlaylistDao playlistDao = new KeoPlaylistDao(this);
+    private final KeoUserStateDao userStateDao = new KeoUserStateDao(this);
 
     public static synchronized KeoDatabase getInstance(Context context) {
         if (instance == null) {
@@ -349,7 +350,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
     }
 
     // Exclut les chaînes masquées par l'utilisateur (table hidden_channels, conservée entre les synchronisations)
-    private static final String NOT_HIDDEN = " AND id NOT IN (SELECT channel_id FROM hidden_channels)";
+    static final String NOT_HIDDEN = " AND id NOT IN (SELECT channel_id FROM hidden_channels)";
 
     public static final String CHANNEL_COLUMNS = "id, name, num, group_id, group_name, stream_url, stream_type, logo, is_fav, resolution, is_separator, stream_id, tv_archive, tv_archive_duration, epg_channel_id, movie_cast, director, plot, genre, release_date, rating, playlist_id";
 
@@ -581,7 +582,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
     }
 
     public int getForYouVodCount(String playlistFilterId) {
-        return Math.min(50, getChannelCount("vod", playlistFilterId));
+        return userStateDao.getForYouVodCount(playlistFilterId);
     }
 
     public int getForYouSeriesCount() {
@@ -589,7 +590,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
     }
 
     public int getForYouSeriesCount(String playlistFilterId) {
-        return Math.min(50, getChannelCount("series", playlistFilterId));
+        return userStateDao.getForYouSeriesCount(playlistFilterId);
     }
 
     public List<ChannelItem> getForYouVod(Context context, int limit) {
@@ -597,76 +598,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
     }
 
     public List<ChannelItem> getForYouVod(Context context, int limit, String playlistFilterId) {
-        List<ChannelItem> list = new ArrayList<>();
-        Set<String> seenIds = new HashSet<>();
-
-        // 1. In-progress movies from KEY_POSITIONS_JSON (Continue Watching)
-        try {
-            if (context != null) {
-                SharedPreferences prefs = context.getSharedPreferences(PlayerActivity.PREFS_POSITIONS, Context.MODE_PRIVATE);
-                String jsonStr = prefs.getString(PlayerActivity.KEY_POSITIONS_JSON, "{}");
-                org.json.JSONObject root = new org.json.JSONObject(jsonStr);
-                java.util.Iterator<String> keys = root.keys();
-                List<org.json.JSONObject> inProgress = new ArrayList<>();
-                while (keys.hasNext()) {
-                    String key = keys.next();
-                    org.json.JSONObject obj = root.optJSONObject(key);
-                    if (obj != null && !obj.optBoolean("completed", false)) {
-                        long pos = obj.optLong("positionMs", 0L);
-                        long dur = obj.optLong("durationMs", 0L);
-                        if (pos > 15000L && (dur == 0 || pos < dur - 45000L)) {
-                            inProgress.add(obj);
-                        }
-                    }
-                }
-                Collections.sort(inProgress, (a, b) -> Long.compare(b.optLong("updatedAt", 0L), a.optLong("updatedAt", 0L)));
-                SQLiteDatabase db = getReadableDatabase();
-                for (org.json.JSONObject obj : inProgress) {
-                    String url = obj.optString("url", "");
-                    String title = obj.optString("title", "");
-                    StringBuilder q1 = new StringBuilder("SELECT ").append(CHANNEL_COLUMNS)
-                            .append(" FROM channels WHERE stream_type = 'vod' AND (stream_url = ? OR name = ?)");
-                    List<String> args1 = new ArrayList<>();
-                    args1.add(url);
-                    args1.add(title);
-                    appendPlaylistFilter(q1, args1, "", playlistFilterId);
-                    q1.append(" LIMIT 1");
-                    Cursor c = db.rawQuery(q1.toString(), args1.toArray(new String[0]));
-                    if (c != null && c.moveToNext()) {
-                        ChannelItem item = cursorToChannel(c);
-                        if (seenIds.add(item.id)) {
-                            list.add(item);
-                        }
-                    }
-                    if (c != null) c.close();
-                    if (list.size() >= 15) break;
-                }
-            }
-        } catch (Exception e) {
-            LogSafe.w("KeoTV/KeoDatabase", "Échec lecture historique VOD Pour vous", e);
-        }
-
-        // 2. High-rated and recent movies from SQLite
-        try {
-            SQLiteDatabase db = getReadableDatabase();
-            StringBuilder q2 = new StringBuilder("SELECT ").append(CHANNEL_COLUMNS)
-                    .append(" FROM channels WHERE stream_type = 'vod' AND is_separator = 0");
-            List<String> args2 = new ArrayList<>();
-            appendPlaylistFilter(q2, args2, "", playlistFilterId);
-            q2.append(" ORDER BY rating DESC, id DESC LIMIT ").append(limit * 2);
-            Cursor c = db.rawQuery(q2.toString(), args2.isEmpty() ? null : args2.toArray(new String[0]));
-            while (c != null && c.moveToNext() && list.size() < limit) {
-                ChannelItem item = cursorToChannel(c);
-                if (seenIds.add(item.id)) {
-                    list.add(item);
-                }
-            }
-            if (c != null) c.close();
-        } catch (Exception e) {
-            LogSafe.w("KeoTV/KeoDatabase", "Échec requête films recommandés", e);
-        }
-
-        return list;
+        return userStateDao.getForYouVod(context, limit, playlistFilterId);
     }
 
     public List<ChannelItem> getForYouSeries(Context context, int limit) {
@@ -674,74 +606,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
     }
 
     public List<ChannelItem> getForYouSeries(Context context, int limit, String playlistFilterId) {
-        List<ChannelItem> list = new ArrayList<>();
-        Set<String> seenIds = new HashSet<>();
-
-        // 1. In-progress series from KEY_POSITIONS_JSON
-        try {
-            if (context != null) {
-                SharedPreferences prefs = context.getSharedPreferences(PlayerActivity.PREFS_POSITIONS, Context.MODE_PRIVATE);
-                String jsonStr = prefs.getString(PlayerActivity.KEY_POSITIONS_JSON, "{}");
-                org.json.JSONObject root = new org.json.JSONObject(jsonStr);
-                java.util.Iterator<String> keys = root.keys();
-                List<org.json.JSONObject> inProgress = new ArrayList<>();
-                while (keys.hasNext()) {
-                    String key = keys.next();
-                    org.json.JSONObject obj = root.optJSONObject(key);
-                    if (obj != null && !obj.optBoolean("completed", false)) {
-                        String sId = obj.optString("seriesId", "");
-                        if (!sId.isEmpty()) {
-                            inProgress.add(obj);
-                        }
-                    }
-                }
-                Collections.sort(inProgress, (a, b) -> Long.compare(b.optLong("updatedAt", 0L), a.optLong("updatedAt", 0L)));
-                SQLiteDatabase db = getReadableDatabase();
-                for (org.json.JSONObject obj : inProgress) {
-                    String sId = obj.optString("seriesId", "");
-                    StringBuilder q1 = new StringBuilder("SELECT ").append(CHANNEL_COLUMNS)
-                            .append(" FROM channels WHERE stream_type = 'series' AND (stream_id = ? OR id = ?)");
-                    List<String> args1 = new ArrayList<>();
-                    args1.add(sId);
-                    args1.add("xtream_series_" + sId);
-                    appendPlaylistFilter(q1, args1, "", playlistFilterId);
-                    q1.append(" LIMIT 1");
-                    Cursor c = db.rawQuery(q1.toString(), args1.toArray(new String[0]));
-                    if (c != null && c.moveToNext()) {
-                        ChannelItem item = cursorToChannel(c);
-                        if (seenIds.add(item.id)) {
-                            list.add(item);
-                        }
-                    }
-                    if (c != null) c.close();
-                    if (list.size() >= 15) break;
-                }
-            }
-        } catch (Exception e) {
-            LogSafe.w("KeoTV/KeoDatabase", "Échec lecture séries en cours Pour vous", e);
-        }
-
-        // 2. High-rated and popular series from SQLite
-        try {
-            SQLiteDatabase db = getReadableDatabase();
-            StringBuilder q2 = new StringBuilder("SELECT ").append(CHANNEL_COLUMNS)
-                    .append(" FROM channels WHERE stream_type = 'series' AND is_separator = 0");
-            List<String> args2 = new ArrayList<>();
-            appendPlaylistFilter(q2, args2, "", playlistFilterId);
-            q2.append(" ORDER BY rating DESC, id DESC LIMIT ").append(limit * 2);
-            Cursor c = db.rawQuery(q2.toString(), args2.isEmpty() ? null : args2.toArray(new String[0]));
-            while (c != null && c.moveToNext() && list.size() < limit) {
-                ChannelItem item = cursorToChannel(c);
-                if (seenIds.add(item.id)) {
-                    list.add(item);
-                }
-            }
-            if (c != null) c.close();
-        } catch (Exception e) {
-            LogSafe.w("KeoTV/KeoDatabase", "Échec requête séries recommandées", e);
-        }
-
-        return list;
+        return userStateDao.getForYouSeries(context, limit, playlistFilterId);
     }
 
     public List<CategoryItem> getReplayCategories() {
@@ -870,51 +735,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
     }
 
     public List<ChannelItem> getFavoriteChannels(String typeFilter, String playlistFilterId) {
-        List<ChannelItem> list = new ArrayList<>();
-        SQLiteDatabase db = getReadableDatabase();
-        Cursor c = null;
-        try {
-            StringBuilder sql = new StringBuilder("SELECT ").append(CHANNEL_COLUMNS)
-                    .append(" FROM channels WHERE is_fav = 1 AND is_separator = 0").append(NOT_HIDDEN);
-            List<String> args = new ArrayList<>();
-            if (typeFilter != null && !typeFilter.isEmpty()) {
-                sql.append(" AND stream_type = ?");
-                args.add(typeFilter);
-            }
-            appendPlaylistFilter(sql, args, "", playlistFilterId);
-            sql.append(" ORDER BY name ASC");
-            c = db.rawQuery(sql.toString(), args.isEmpty() ? null : args.toArray(new String[0]));
-            while (c != null && c.moveToNext()) {
-                list.add(cursorToChannel(c));
-            }
-        } catch (Throwable t) {
-            LogSafe.w("KeoDatabase", "getFavoriteChannels primary failed", t);
-            if (c != null) { try { c.close(); } catch (Exception ignored) {
-                // ignoré volontairement : fermeture du curseur SQLite
-            } c = null; }
-            try {
-                String sql2 = "SELECT id, name, num, group_id, group_name, stream_url, stream_type, logo, is_fav, resolution, is_separator, stream_id, tv_archive, tv_archive_duration, epg_channel_id FROM channels WHERE is_fav = 1 AND is_separator = 0";
-                String[] args2 = null;
-                if (typeFilter != null && !typeFilter.isEmpty()) {
-                    sql2 += " AND stream_type = ?";
-                    args2 = new String[]{typeFilter};
-                }
-                sql2 += " ORDER BY name ASC";
-                c = db.rawQuery(sql2, args2);
-                while (c != null && c.moveToNext()) {
-                    list.add(cursorToChannel(c));
-                }
-            } catch (Throwable t2) {
-                LogSafe.e("KeoDatabase", "getFavoriteChannels fallback failed", t2);
-            }
-        } finally {
-            if (c != null) {
-                try { c.close(); } catch (Exception ignored) {
-                    // ignoré volontairement : fermeture du curseur SQLite
-                }
-            }
-        }
-        return list;
+        return userStateDao.getFavoriteChannels(typeFilter, playlistFilterId);
     }
 
     public int getFavoriteCount() {
@@ -926,226 +747,39 @@ public class KeoDatabase extends SQLiteOpenHelper {
     }
 
     public int getFavoriteCount(String typeFilter, String playlistFilterId) {
-        SQLiteDatabase db = getReadableDatabase();
-        StringBuilder sql = new StringBuilder("SELECT COUNT(*) FROM channels WHERE is_fav = 1 AND is_separator = 0").append(NOT_HIDDEN);
-        List<String> args = new ArrayList<>();
-        if (typeFilter != null && !typeFilter.isEmpty()) {
-            sql.append(" AND stream_type = ?");
-            args.add(typeFilter);
-        }
-        appendPlaylistFilter(sql, args, "", playlistFilterId);
-        Cursor c = db.rawQuery(sql.toString(), args.isEmpty() ? null : args.toArray(new String[0]));
-        int cnt = 0;
-        if (c.moveToFirst()) cnt = c.getInt(0);
-        c.close();
-        return cnt;
+        return userStateDao.getFavoriteCount(typeFilter, playlistFilterId);
     }
 
     public List<String> getFavoriteChannelIds() {
-        List<String> list = new ArrayList<>();
-        SQLiteDatabase db = getReadableDatabase();
-        Cursor c = null;
-        try {
-            c = db.rawQuery("SELECT id FROM channels WHERE is_fav = 1 AND is_separator = 0", null);
-            while (c != null && c.moveToNext()) {
-                list.add(c.getString(0));
-            }
-        } catch (Exception e) {
-            LogSafe.e("KeoDatabase", "getFavoriteChannelIds error", e);
-        } finally {
-            if (c != null) try { c.close(); } catch (Exception ignored) {
-                // ignoré volontairement : fermeture du curseur SQLite
-            }
-        }
-        return list;
+        return userStateDao.getFavoriteChannelIds();
     }
 
     public int restoreFavorites(List<String> favIds) {
-        if (favIds == null || favIds.isEmpty()) return 0;
-        // Persister pour réapplication après téléchargement si la table channels est encore vide
-        try {
-            org.json.JSONArray arr = new org.json.JSONArray();
-            for (String id : favIds) {
-                if (id != null && !id.isEmpty()) arr.put(id);
-            }
-            setSetting("cloud_pending_favorites", arr.toString());
-        } catch (Exception e) {
-            LogSafe.w("KeoTV/KeoDatabase", "Échec sauvegarde favoris Cloud en attente", e);
-        }
-
-        SQLiteDatabase db = getWritableDatabase();
-        db.beginTransaction();
-        int count = 0;
-        try {
-            SQLiteStatement stmt = db.compileStatement("UPDATE channels SET is_fav = 1 WHERE id = ?");
-            for (String id : favIds) {
-                if (id == null || id.isEmpty()) continue;
-                stmt.bindString(1, id);
-                count += stmt.executeUpdateDelete();
-            }
-            db.setTransactionSuccessful();
-        } catch (Exception e) {
-            LogSafe.e("KeoDatabase", "restoreFavorites error", e);
-        } finally {
-            db.endTransaction();
-        }
-        return count;
+        return userStateDao.restoreFavorites(favIds);
     }
 
     public List<String> getPendingFavoriteIds() {
-        List<String> list = new ArrayList<>();
-        try {
-            String raw = getSetting("cloud_pending_favorites", "");
-            if (raw != null && !raw.isEmpty()) {
-                org.json.JSONArray arr = new org.json.JSONArray(raw);
-                for (int i = 0; i < arr.length(); i++) {
-                    String id = arr.optString(i, "");
-                    if (!id.isEmpty()) list.add(id);
-                }
-            }
-        } catch (Exception e) {
-            LogSafe.w("KeoTV/KeoDatabase", "Échec lecture favoris Cloud en attente", e);
-        }
-        return list;
+        return userStateDao.getPendingFavoriteIds();
     }
 
     public List<String> getHiddenCategoryIds() {
-        List<String> list = new ArrayList<>();
-        SQLiteDatabase db = getReadableDatabase();
-        Cursor c = null;
-        try {
-            c = db.rawQuery("SELECT id FROM categories WHERE is_hidden = 1", null);
-            while (c != null && c.moveToNext()) {
-                String id = c.getString(0);
-                if (id != null && !id.isEmpty()) list.add(id);
-            }
-        } catch (Exception e) {
-            LogSafe.e("KeoDatabase", "getHiddenCategoryIds error", e);
-        } finally {
-            if (c != null) try { c.close(); } catch (Exception ignored) {
-                // ignoré volontairement : fermeture du curseur SQLite
-            }
-        }
-        return list;
+        return userStateDao.getHiddenCategoryIds();
     }
 
     public List<String> getPendingHiddenCategoryIds() {
-        List<String> list = new ArrayList<>();
-        try {
-            String raw = getSetting("cloud_pending_hidden_groups", "");
-            if (raw != null && !raw.isEmpty()) {
-                org.json.JSONArray arr = new org.json.JSONArray(raw);
-                for (int i = 0; i < arr.length(); i++) {
-                    String id = arr.optString(i, "");
-                    if (!id.isEmpty()) list.add(id);
-                }
-            }
-        } catch (Exception e) {
-            LogSafe.w("KeoTV/KeoDatabase", "Échec lecture bouquets masqués Cloud en attente", e);
-        }
-        return list;
+        return userStateDao.getPendingHiddenCategoryIds();
     }
 
     public void restoreHiddenCategories(List<String> catIds) {
-        if (catIds == null || catIds.isEmpty()) return;
-        try {
-            org.json.JSONArray arr = new org.json.JSONArray();
-            for (String id : catIds) {
-                if (id != null && !id.isEmpty()) arr.put(id);
-            }
-            setSetting("cloud_pending_hidden_groups", arr.toString());
-        } catch (Exception e) {
-            LogSafe.w("KeoTV/KeoDatabase", "Échec sauvegarde bouquets masqués Cloud en attente", e);
-        }
-
-        SQLiteDatabase db = getWritableDatabase();
-        db.beginTransaction();
-        try {
-            SQLiteStatement stmt = db.compileStatement("UPDATE categories SET is_hidden = 1 WHERE id = ?");
-            for (String id : catIds) {
-                if (id == null || id.isEmpty()) continue;
-                stmt.bindString(1, id);
-                stmt.executeUpdateDelete();
-            }
-            db.setTransactionSuccessful();
-        } catch (Exception e) {
-            LogSafe.e("KeoDatabase", "restoreHiddenCategories error", e);
-        } finally {
-            db.endTransaction();
-        }
+        userStateDao.restoreHiddenCategories(catIds);
     }
 
     public void restoreHiddenChannels(List<String> chIds) {
-        if (chIds == null || chIds.isEmpty()) return;
-        SQLiteDatabase db = getWritableDatabase();
-        db.beginTransaction();
-        long now = System.currentTimeMillis();
-        try {
-            SQLiteStatement stmt = db.compileStatement("INSERT OR IGNORE INTO hidden_channels (channel_id, hidden_at) VALUES (?, ?)");
-            for (String id : chIds) {
-                if (id == null || id.isEmpty()) continue;
-                stmt.bindString(1, id);
-                stmt.bindLong(2, now);
-                stmt.executeInsert();
-            }
-            db.setTransactionSuccessful();
-        } catch (Exception e) {
-            LogSafe.e("KeoDatabase", "restoreHiddenChannels error", e);
-        } finally {
-            db.endTransaction();
-        }
+        userStateDao.restoreHiddenChannels(chIds);
     }
 
     public void applyPendingCloudState() {
-        try {
-            String pendingFavRaw = getSetting("cloud_pending_favorites", "");
-            if (pendingFavRaw != null && !pendingFavRaw.isEmpty() && getChannelCount(null) > 0) {
-                List<String> favIds = getPendingFavoriteIds();
-                if (!favIds.isEmpty()) {
-                    SQLiteDatabase db = getWritableDatabase();
-                    db.beginTransaction();
-                    try {
-                        SQLiteStatement stmt = db.compileStatement("UPDATE channels SET is_fav = 1 WHERE id = ?");
-                        for (String id : favIds) {
-                            if (id == null || id.isEmpty()) continue;
-                            stmt.bindString(1, id);
-                            stmt.executeUpdateDelete();
-                        }
-                        db.setTransactionSuccessful();
-                    } finally {
-                        db.endTransaction();
-                    }
-                }
-                setSetting("cloud_pending_favorites", "");
-            }
-        } catch (Exception e) {
-            LogSafe.e("KeoDatabase", "applyPendingCloudState favs error", e);
-        }
-
-        try {
-            String pendingCatRaw = getSetting("cloud_pending_hidden_groups", "");
-            if (pendingCatRaw != null && !pendingCatRaw.isEmpty() && getCategoryCount(null) > 0) {
-                List<String> catIds = getPendingHiddenCategoryIds();
-                if (!catIds.isEmpty()) {
-                    SQLiteDatabase db = getWritableDatabase();
-                    db.beginTransaction();
-                    try {
-                        SQLiteStatement stmt = db.compileStatement("UPDATE categories SET is_hidden = 1 WHERE id = ?");
-                        for (String id : catIds) {
-                            if (id == null || id.isEmpty()) continue;
-                            stmt.bindString(1, id);
-                            stmt.executeUpdateDelete();
-                        }
-                        db.setTransactionSuccessful();
-                    } finally {
-                        db.endTransaction();
-                    }
-                }
-                setSetting("cloud_pending_hidden_groups", "");
-            }
-        } catch (Exception e) {
-            LogSafe.e("KeoDatabase", "applyPendingCloudState cats error", e);
-        }
+        userStateDao.applyPendingCloudState();
     }
 
     public static final java.util.regex.Pattern PAT_SUBTITLE_SPLIT = KeoTitleNormalizer.PAT_SUBTITLE_SPLIT;
@@ -1974,15 +1608,11 @@ public class KeoDatabase extends SQLiteOpenHelper {
     }
 
     public void toggleFavorite(String channelId) {
-        SQLiteDatabase db = getWritableDatabase();
-        db.execSQL("UPDATE channels SET is_fav = CASE WHEN is_fav = 1 THEN 0 ELSE 1 END WHERE id = ?", new String[]{channelId});
+        userStateDao.toggleFavorite(channelId);
     }
 
     public void toggleFavorite(String channelId, boolean isFav) {
-        SQLiteDatabase db = getWritableDatabase();
-        ContentValues cv = new ContentValues();
-        cv.put("is_fav", isFav ? 1 : 0);
-        db.update("channels", cv, "id = ?", new String[]{channelId});
+        userStateDao.toggleFavorite(channelId, isFav);
     }
 
     // High performance bulk inserts in atomic transaction with auto-schema repair
@@ -2255,81 +1885,29 @@ public class KeoDatabase extends SQLiteOpenHelper {
     }
 
     // ===== Chaînes masquées =====
-    private void refreshCategoryCount(SQLiteDatabase db, String groupId) {
-        if (groupId == null) return;
-        db.execSQL("UPDATE categories SET count = (SELECT COUNT(*) FROM channels WHERE channels.group_id = categories.id AND channels.is_separator = 0 AND channels.id NOT IN (SELECT channel_id FROM hidden_channels)) WHERE id = ?", new Object[]{groupId});
-    }
-
     public void hideChannel(String channelId, String groupId) {
-        if (channelId == null) return;
-        SQLiteDatabase db = getWritableDatabase();
-        db.execSQL("INSERT OR REPLACE INTO hidden_channels (channel_id, hidden_at) VALUES (?, ?)", new Object[]{channelId, System.currentTimeMillis()});
-        refreshCategoryCount(db, groupId);
+        userStateDao.hideChannel(channelId, groupId);
     }
 
     public void unhideChannel(String channelId) {
-        if (channelId == null) return;
-        SQLiteDatabase db = getWritableDatabase();
-        String groupId = null;
-        Cursor gc = null;
-        try {
-            gc = db.rawQuery("SELECT group_id FROM channels WHERE id = ?", new String[]{channelId});
-            if (gc.moveToFirst()) groupId = gc.getString(0);
-        } finally {
-            if (gc != null) gc.close();
-        }
-        db.execSQL("DELETE FROM hidden_channels WHERE channel_id = ?", new Object[]{channelId});
-        refreshCategoryCount(db, groupId);
+        userStateDao.unhideChannel(channelId);
     }
 
     public void unhideAllChannels() {
-        SQLiteDatabase db = getWritableDatabase();
-        db.execSQL("DELETE FROM hidden_channels");
-        updateCategoryCounts();
+        userStateDao.unhideAllChannels();
     }
 
     public int getHiddenChannelCount() {
-        SQLiteDatabase db = getReadableDatabase();
-        Cursor c = null;
-        try {
-            c = db.rawQuery("SELECT COUNT(*) FROM hidden_channels", null);
-            return c.moveToFirst() ? c.getInt(0) : 0;
-        } catch (Throwable t) {
-            return 0;
-        } finally {
-            if (c != null) c.close();
-        }
+        return userStateDao.getHiddenChannelCount();
     }
 
     public Set<String> getHiddenChannelIds() {
-        Set<String> ids = new HashSet<>();
-        SQLiteDatabase db = getReadableDatabase();
-        Cursor c = null;
-        try {
-            c = db.rawQuery("SELECT channel_id FROM hidden_channels", null);
-            while (c.moveToNext()) ids.add(c.getString(0));
-        } catch (Throwable t) {
-            LogSafe.w("KeoTV/KeoDatabase", "Échec lecture des identifiants de chaînes masquées", t);
-        } finally {
-            if (c != null) c.close();
-        }
-        return ids;
+        return userStateDao.getHiddenChannelIds();
     }
 
     // Retourne {id, nom, bouquet} pour chaque chaîne masquée (nom/bouquet vides si la chaîne n'est plus dans la playlist)
     public List<String[]> getHiddenChannels() {
-        List<String[]> out = new ArrayList<>();
-        SQLiteDatabase db = getReadableDatabase();
-        Cursor c = null;
-        try {
-            c = db.rawQuery("SELECT h.channel_id, c.name, c.group_name FROM hidden_channels h LEFT JOIN channels c ON c.id = h.channel_id ORDER BY c.name COLLATE NOCASE ASC", null);
-            while (c.moveToNext()) out.add(new String[]{c.getString(0), c.getString(1), c.getString(2)});
-        } catch (Throwable t) {
-            LogSafe.w("KeoTV/KeoDatabase", "Échec lecture liste des chaînes masquées", t);
-        } finally {
-            if (c != null) c.close();
-        }
-        return out;
+        return userStateDao.getHiddenChannels();
     }
 
     // Counts
