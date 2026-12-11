@@ -140,6 +140,7 @@
     <string name="replay_watch_btn">▶ Watch</string>
     <string name="replay_default_program">Show</string>
     <string name="replay_error">Catchup error: %1$s</string>
+    <string name="replay_live_fallback_error">This program is not available in Catchup on the server (the server returned the live stream instead of the archive).</string>
     <string name="replay_build_url_error">Unable to build Catchup URL for this channel.</string>
     <string name="timeline_replay_card_kicker">ARCHIVE</string>
     <string name="timeline_all_replays">📅 All catchup</string>

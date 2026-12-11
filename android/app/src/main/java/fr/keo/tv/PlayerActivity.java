@@ -375,6 +375,17 @@ public class PlayerActivity extends AppCompatActivity {
         return "timeshift_ts";
     }
 
+    static boolean isReplayHijackedByLiveStream(String url, boolean isMediaItemLive, boolean isMediaItemDynamic) {
+        if (isMediaItemLive) {
+            return true;
+        }
+        return "flussonic".equals(getReplayUrlType(url)) && isMediaItemDynamic;
+    }
+
+    static boolean shouldPersistWorkingReplayType(String replayType) {
+        return replayType != null && !replayType.isEmpty() && !"flussonic".equals(replayType);
+    }
+
     // Skip intro & Next episode overlays
     TextView skipIntroBtn;
     LinearLayout nextEpisodeCard;
@@ -471,8 +482,8 @@ public class PlayerActivity extends AppCompatActivity {
 
         DataSource.Factory httpFactory = TlsTrust.createHttpDataSourceFactory(
                 pendingUserAgent,
-                isReplayCascade ? 3500 : 8000,
-                isReplayCascade ? 5000 : 10000);
+                isReplayCascade ? 6000 : 8000,
+                isReplayCascade ? 10000 : 10000);
 
         int minBufferMs = isReplayCascade ? 20000 : 2500;
         int maxBufferMs = isReplayCascade ? 60000 : 15000;

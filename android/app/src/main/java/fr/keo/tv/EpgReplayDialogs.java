@@ -612,8 +612,8 @@ final class EpgReplayDialogs {
 
         seen.add(server + "/timeshift/" + safeUser + "/" + safePass + "/" + durationMins + "/" + startSec + "/" + safeId + ".ts");
         seen.add(server + "/timeshift/" + safeUser + "/" + safePass + "/" + durationMins + "/" + startSec + "/" + safeId + ".m3u8");
-        seen.add(server + "/live/" + safeUser + "/" + safePass + "/" + safeId + ".m3u8?utc=" + startSec + "&lutc=" + stopSec);
         seen.add(server + "/timeshift.php?username=" + encUser + "&password=" + encPass + "&stream=" + safeId + "&start=" + urlEncodeUtf8(utcFormatted) + "&duration=" + durationMins);
+        seen.add(server + "/live/" + safeUser + "/" + safePass + "/" + safeId + ".m3u8?utc=" + startSec + "&lutc=" + stopSec);
 
         urls.addAll(seen);
         if (preferredType != null && !preferredType.isEmpty()) {
@@ -655,6 +655,12 @@ final class EpgReplayDialogs {
             String preferredType = playerPrefs.getString(plKey, "");
             if (preferredType.isEmpty()) {
                 preferredType = playerPrefs.getString("working_replay_type", "");
+            }
+            if (!PlayerActivity.shouldPersistWorkingReplayType(preferredType)) {
+                if ("flussonic".equals(preferredType)) {
+                    playerPrefs.edit().remove(plKey).remove("working_replay_type").apply();
+                }
+                preferredType = "";
             }
 
             List<String> urls = buildCatchupCandidateUrls(

@@ -51,20 +51,46 @@ final class PlayerErrorRetryController {
     }
 
     void handleReplayReady() {
-        if (!activity.isReplayCascade) return;
+        if (!activity.isReplayCascade || activity.player == null) return;
+        int curIdx = activity.player.getCurrentMediaItemIndex();
+        String winUrl = (curIdx >= 0 && curIdx < PlayerActivity.pendingUrls.size()) ? PlayerActivity.pendingUrls.get(curIdx) : "";
+        boolean isLiveItem = activity.player.isCurrentMediaItemLive();
+        boolean isDynamicItem = activity.player.isCurrentMediaItemDynamic();
+
+        if (PlayerActivity.isReplayHijackedByLiveStream(winUrl, isLiveItem, isDynamicItem)) {
+            LogSafe.w("KeoTV/PlayerErrorRetry", "Candidat Replay rejeté (flux direct renvoyé) : type=" + PlayerActivity.getReplayUrlType(winUrl));
+            replayPlaybackEstablished = false;
+            lastGoodReplayPos = 0L;
+            replayMidStreamRetries = 0;
+            int count = activity.player.getMediaItemCount();
+            if (curIdx >= 0 && curIdx < count - 1) {
+                activity.showZapFeedback(activity.getString(R.string.replay_short_label), activity.getString(R.string.replay_connecting, curIdx + 2, count));
+                activity.player.seekToDefaultPosition(curIdx + 1);
+                activity.player.prepare();
+                activity.player.play();
+            } else {
+                activity.player.stop();
+                if (activity.errorView != null) {
+                    activity.errorView.setText(activity.getString(R.string.player_err_title) + "\n" + activity.getString(R.string.replay_live_fallback_error));
+                    activity.errorView.setVisibility(View.VISIBLE);
+                }
+            }
+            return;
+        }
+
         replayPlaybackEstablished = true;
         replayMidStreamRetries = 0;
         replayPrematureEndRetries = 0;
-        int curIdx = activity.player != null ? activity.player.getCurrentMediaItemIndex() : -1;
-        if (curIdx >= 0 && curIdx < PlayerActivity.pendingUrls.size()) {
-            String winUrl = PlayerActivity.pendingUrls.get(curIdx);
+        if (!winUrl.isEmpty()) {
             String winType = PlayerActivity.getReplayUrlType(winUrl);
-            SharedPreferences.Editor re = activity.getSharedPreferences("keotv_player", Context.MODE_PRIVATE).edit();
-            re.putString("working_replay_type", winType);
-            if (activity.currentPlaylistId != null && !activity.currentPlaylistId.isEmpty()) {
-                re.putString("working_replay_type_" + activity.currentPlaylistId, winType);
+            if (PlayerActivity.shouldPersistWorkingReplayType(winType)) {
+                SharedPreferences.Editor re = activity.getSharedPreferences("keotv_player", Context.MODE_PRIVATE).edit();
+                re.putString("working_replay_type", winType);
+                if (activity.currentPlaylistId != null && !activity.currentPlaylistId.isEmpty()) {
+                    re.putString("working_replay_type_" + activity.currentPlaylistId, winType);
+                }
+                re.apply();
             }
-            re.apply();
         }
     }
 

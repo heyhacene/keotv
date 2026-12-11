@@ -241,4 +241,21 @@ public class PlayerLogicTest {
         assertEquals(0L, PlayerActivity.parseEpgTimestampSec("not_a_number", "not_a_date"));
         assertEquals(0L, PlayerActivity.parseEpgTimestampSec(null, null));
     }
+
+    @Test
+    public void replayLiveHijackDetectionAndPersistenceRejectFlussonicAndLiveStreams() {
+        String tsArchive = "http://panel.example.com:8080/timeshift/u/p/90/2026-12-10:21-00/1234.ts";
+        String flussonic = "http://panel.example.com:8080/live/u/p/1234.m3u8?utc=1796932800&lutc=1796938200";
+
+        assertTrue(PlayerActivity.isReplayHijackedByLiveStream(tsArchive, true, true));
+        assertTrue(PlayerActivity.isReplayHijackedByLiveStream(flussonic, false, true));
+        assertFalse(PlayerActivity.isReplayHijackedByLiveStream(flussonic, false, false));
+        assertFalse(PlayerActivity.isReplayHijackedByLiveStream(tsArchive, false, false));
+
+        assertFalse(PlayerActivity.shouldPersistWorkingReplayType("flussonic"));
+        assertFalse(PlayerActivity.shouldPersistWorkingReplayType(""));
+        assertFalse(PlayerActivity.shouldPersistWorkingReplayType(null));
+        assertTrue(PlayerActivity.shouldPersistWorkingReplayType("timeshift_ts"));
+        assertTrue(PlayerActivity.shouldPersistWorkingReplayType("streaming_php"));
+    }
 }

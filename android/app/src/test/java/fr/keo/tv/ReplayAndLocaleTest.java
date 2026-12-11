@@ -55,6 +55,17 @@ public class ReplayAndLocaleTest {
 
         Set<String> unique = new HashSet<>(urls);
         assertEquals(urls.size(), unique.size());
+
+        List<String> defaultOrder = EpgReplayDialogs.buildCatchupCandidateUrls(
+                "panel.example.com:8080/",
+                "alice",
+                "secret",
+                "9876",
+                "2026-12-09 10:00:00",
+                startMs,
+                stopMs,
+                null);
+        assertEquals("flussonic", PlayerActivity.getReplayUrlType(defaultOrder.get(defaultOrder.size() - 1)));
     }
 
     @Test
