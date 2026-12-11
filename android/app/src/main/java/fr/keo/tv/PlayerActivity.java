@@ -159,6 +159,7 @@ public class PlayerActivity extends AppCompatActivity {
     final PlayerErrorRetryController errorRetryController = new PlayerErrorRetryController(this);
     final PlayerTrackController trackController = new PlayerTrackController(this);
     final PlayerZappingController zappingController = new PlayerZappingController(this);
+    final PlayerRemoteController remoteController = new PlayerRemoteController(this);
     TextView badgeView;
     TextView titleView;
     private TextView indexView;
@@ -379,15 +380,15 @@ public class PlayerActivity extends AppCompatActivity {
     TextView nextCountdownText;
     TextView nextEpisodeTitleText;
     TextView btnPlayNextNow;
-    private TextView btnCancelNext;
+    TextView btnCancelNext;
 
-    private TextView btnExit;
+    TextView btnExit;
 
     // Center Controls (Play/Pause, Rewind, Forward in middle of screen)
     private LinearLayout centerControlsCard;
-    private TextView btnCenterRew;
-    private TextView btnCenterPlayPause;
-    private TextView btnCenterFwd;
+    TextView btnCenterRew;
+    TextView btnCenterPlayPause;
+    TextView btnCenterFwd;
 
     // Bottom Container: Timecode scrubber row + options row below it
     private LinearLayout bottomControlsContainer;
@@ -402,9 +403,9 @@ public class PlayerActivity extends AppCompatActivity {
     private LinearLayout bottomOptions;
     TextView btnAudioTrack;
     TextView btnSubtitles;
-    private TextView btnAspectRatio;
-    private TextView btnNextEpisode;
-    private TextView btnRotate;
+    TextView btnAspectRatio;
+    TextView btnNextEpisode;
+    TextView btnRotate;
 
     // Center Feedback Toast Card for Zapping & Options
     private LinearLayout zapFeedbackCard;
@@ -413,19 +414,6 @@ public class PlayerActivity extends AppCompatActivity {
     private final Handler zapHandler = new Handler(Looper.getMainLooper());
 
     private ProgressBar loadingProgressBar;
-
-    private GestureDetector gestureDetector;
-    private int currentResizeModeIndex = 0;
-    private static final int[] RESIZE_MODES = new int[]{
-            AspectRatioFrameLayout.RESIZE_MODE_FIT,
-            AspectRatioFrameLayout.RESIZE_MODE_FILL,
-            AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-    };
-    private static final String[] RESIZE_MODE_NAMES = new String[]{
-            "Ajusté (16:9)",
-            "Plein écran (Étiré)",
-            "Zoom (Sans bandes)"
-    };
 
     final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final Handler osdHandler = new Handler(Looper.getMainLooper());
@@ -890,7 +878,7 @@ public class PlayerActivity extends AppCompatActivity {
             if (isLive) {
                 zappingController.zapPreviousChannel();
             } else {
-                seekRelative(-10000);
+                remoteController.seekRelative(-10000);
             }
         });
         btnCenterRew.setOnFocusChangeListener((v, hasFocus) -> {
@@ -929,7 +917,7 @@ public class PlayerActivity extends AppCompatActivity {
         centerPlayBg.setCornerRadius(dp(35));
         centerPlayBg.setStroke(dp(2), Color.parseColor("#38BDF8"));
         btnCenterPlayPause.setBackground(centerPlayBg);
-        btnCenterPlayPause.setOnClickListener(v -> togglePlayPause());
+        btnCenterPlayPause.setOnClickListener(v -> remoteController.togglePlayPause());
         btnCenterPlayPause.setOnFocusChangeListener((v, hasFocus) -> {
             GradientDrawable d = (GradientDrawable) btnCenterPlayPause.getBackground();
             if (hasFocus) {
@@ -967,7 +955,7 @@ public class PlayerActivity extends AppCompatActivity {
             if (isLive) {
                 zappingController.zapNextChannel();
             } else {
-                seekRelative(10000);
+                remoteController.seekRelative(10000);
             }
         });
         btnCenterFwd.setOnFocusChangeListener((v, hasFocus) -> {
@@ -1130,11 +1118,11 @@ public class PlayerActivity extends AppCompatActivity {
             timeSeekBar.setOnKeyListener((v, keyCode, event) -> {
                 if (event.getAction() == KeyEvent.ACTION_DOWN) {
                     if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
-                        seekRelative(-10000);
+                        remoteController.seekRelative(-10000);
                         updateTimelineProgress();
                         return true;
                     } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                        seekRelative(10000);
+                        remoteController.seekRelative(10000);
                         updateTimelineProgress();
                         return true;
                     } else if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
@@ -1214,7 +1202,7 @@ public class PlayerActivity extends AppCompatActivity {
         });
         bottomOptions.addView(btnSubtitles);
 
-        btnAspectRatio = createOsdButton(getString(R.string.player_btn_aspect), v -> toggleAspectRatio());
+        btnAspectRatio = createOsdButton(getString(R.string.player_btn_aspect), v -> remoteController.toggleAspectRatio());
         btnAspectRatio.setContentDescription(getString(R.string.desc_btn_aspect));
         LinearLayout.LayoutParams aspParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1244,7 +1232,7 @@ public class PlayerActivity extends AppCompatActivity {
         }
 
         if (!isTv) {
-            btnRotate = createOsdButton(getString(R.string.player_btn_rotate), v -> toggleScreenOrientation());
+            btnRotate = createOsdButton(getString(R.string.player_btn_rotate), v -> remoteController.toggleScreenOrientation());
             btnRotate.setContentDescription(getString(R.string.desc_btn_rotate));
             LinearLayout.LayoutParams rotParams = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1338,56 +1326,7 @@ public class PlayerActivity extends AppCompatActivity {
 
         setContentView(root);
 
-        // Gesture detector for single tap (toggle OSD) and swipe gestures (zapping channels / seek)
-        gestureDetector = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
-            @Override
-            public boolean onDown(MotionEvent e) {
-                return true;
-            }
-
-            @Override
-            public boolean onSingleTapConfirmed(MotionEvent e) {
-                toggleOsd();
-                return true;
-            }
-
-            @Override
-            public boolean onFling(MotionEvent e1, MotionEvent e2, float velocityX, float velocityY) {
-                if (e1 == null || e2 == null) return false;
-                float diffY = e2.getY() - e1.getY();
-                float diffX = e2.getX() - e1.getX();
-
-                // Swipe vertical: changement de chaîne STRICTEMENT en Live TV (jamais en Replay ni VOD)
-                if (isLive && !isReplayCascade && Math.abs(diffY) > Math.abs(diffX) && Math.abs(diffY) > dp(35)) {
-                    if (diffY < 0) {
-                        zappingController.zapNextChannel();
-                    } else {
-                        zappingController.zapPreviousChannel();
-                    }
-                    return true;
-                }
-
-                // Swipe horizontal pour VOD et Replay: avance/retour rapide 10s
-                if (!isLive && Math.abs(diffX) > Math.abs(diffY) && Math.abs(diffX) > dp(45)) {
-                    if (diffX > 0) {
-                        seekRelative(10000);
-                    } else {
-                        seekRelative(-10000);
-                    }
-                    return true;
-                }
-
-                return false;
-            }
-        });
-
-        playerView.setOnTouchListener((v, event) -> {
-            boolean handled = gestureDetector.onTouchEvent(event);
-            if (!handled && event.getAction() == MotionEvent.ACTION_UP) {
-                v.performClick();
-            }
-            return true;
-        });
+        remoteController.initGestureDetector();
 
         // Detect if this is a Replay / Catchup multi-format fallback cascade
         isReplayCascade = !isLive && (pendingSeriesId == null || pendingSeriesId.isEmpty())
@@ -1647,7 +1586,7 @@ public class PlayerActivity extends AppCompatActivity {
         }
     }
 
-    private void hideOsdImmediately() {
+    void hideOsdImmediately() {
         osdHandler.removeCallbacks(hideOsdRunnable);
         if (osdContainer != null) {
             osdContainer.animate().cancel();
@@ -1671,17 +1610,17 @@ public class PlayerActivity extends AppCompatActivity {
         }
     }
 
-    private boolean isOsdVisible() {
+    boolean isOsdVisible() {
         return (centerControlsCard != null && centerControlsCard.getVisibility() == View.VISIBLE && centerControlsCard.getAlpha() > 0.3f)
                 || (osdContainer != null && osdContainer.getVisibility() == View.VISIBLE && osdContainer.getAlpha() > 0.3f)
                 || (bottomControlsContainer != null && bottomControlsContainer.getVisibility() == View.VISIBLE && bottomControlsContainer.getAlpha() > 0.3f);
     }
 
-    private boolean isControllerVisible() {
+    boolean isControllerVisible() {
         return isOsdVisible();
     }
 
-    private void toggleOsd() {
+    void toggleOsd() {
         if (isOsdVisible()) {
             hideOsdImmediately();
         } else {
@@ -1694,175 +1633,8 @@ public class PlayerActivity extends AppCompatActivity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        if (player != null && event.getAction() == KeyEvent.ACTION_DOWN) {
-            int key = event.getKeyCode();
-
-            // 0. If error screen is displayed, OK retries and Back exits
-            if (errorView != null && errorView.getVisibility() == View.VISIBLE) {
-                if (key == KeyEvent.KEYCODE_DPAD_CENTER || key == KeyEvent.KEYCODE_ENTER || key == KeyEvent.KEYCODE_NUMPAD_ENTER) {
-                    errorView.setVisibility(View.GONE);
-                    player.seekToDefaultPosition(0);
-                    player.prepare();
-                    player.play();
-                    return true;
-                }
-                if (key == KeyEvent.KEYCODE_BACK || key == KeyEvent.KEYCODE_ESCAPE) {
-                    finish();
-                    return true;
-                }
-            }
-
-            // 1. When Next Episode overlay is visible:
-            if (positionController.isCountdownActive && nextEpisodeCard != null && nextEpisodeCard.getVisibility() == View.VISIBLE) {
-                if (key == KeyEvent.KEYCODE_BACK || key == KeyEvent.KEYCODE_ESCAPE) {
-                    positionController.dismissNextEpisodeCountdown();
-                    return true;
-                }
-                if (key == KeyEvent.KEYCODE_DPAD_CENTER || key == KeyEvent.KEYCODE_ENTER || key == KeyEvent.KEYCODE_NUMPAD_ENTER) {
-                    if (btnCancelNext != null && btnCancelNext.isFocused()) {
-                        positionController.dismissNextEpisodeCountdown();
-                    } else {
-                        positionController.launchNextEpisode();
-                    }
-                    return true;
-                }
-                if (key == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                    if (btnPlayNextNow != null && btnPlayNextNow.isFocused() && btnCancelNext != null) {
-                        btnCancelNext.requestFocus();
-                        return true;
-                    }
-                }
-                if (key == KeyEvent.KEYCODE_DPAD_LEFT) {
-                    if (btnCancelNext != null && btnCancelNext.isFocused() && btnPlayNextNow != null) {
-                        btnPlayNextNow.requestFocus();
-                        return true;
-                    }
-                }
-            }
-
-            // 2. When Skip Intro is visible:
-            if (skipIntroBtn != null && skipIntroBtn.getVisibility() == View.VISIBLE) {
-                if (key == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD || key == KeyEvent.KEYCODE_BUTTON_R1 || key == KeyEvent.KEYCODE_PROG_RED) {
-                    positionController.performSkipIntro();
-                    return true;
-                }
-                if (key == KeyEvent.KEYCODE_BACK || key == KeyEvent.KEYCODE_ESCAPE) {
-                    positionController.introAutoHiddenForCurrent = true;
-                    skipIntroBtn.setVisibility(View.GONE);
-                    return true;
-                }
-                if (key == KeyEvent.KEYCODE_DPAD_RIGHT && !skipIntroBtn.isFocused() && !isControllerVisible()) {
-                    skipIntroBtn.requestFocus();
-                    return true;
-                }
-                if (skipIntroBtn.isFocused() && (key == KeyEvent.KEYCODE_DPAD_CENTER || key == KeyEvent.KEYCODE_ENTER || key == KeyEvent.KEYCODE_NUMPAD_ENTER)) {
-                    positionController.performSkipIntro();
-                    return true;
-                }
-            }
-
-            // 3. Back key handling: hides controls/OSD if visible, else saves position & closes player
-            if (key == KeyEvent.KEYCODE_BACK || key == KeyEvent.KEYCODE_ESCAPE) {
-                if (isOsdVisible()) {
-                    hideOsdImmediately();
-                    return true;
-                }
-                positionController.saveCurrentPlaybackPosition(false);
-                finish();
-                return true;
-            }
-
-            // 4. OK / CENTER BUTTON (1st click = Pause & Show Controls; 2nd click = Resume Playback & Hide Controls)
-            if (key == KeyEvent.KEYCODE_DPAD_CENTER || key == KeyEvent.KEYCODE_ENTER || key == KeyEvent.KEYCODE_NUMPAD_ENTER) {
-                if (!isOsdVisible()) {
-                    // Click 1: Pause video, display center controls + bottom scrubber + options, focus center Play button
-                    if (player.isPlaying()) {
-                        player.pause();
-                    }
-                    showOsd();
-                    if (btnCenterPlayPause != null) {
-                        btnCenterPlayPause.requestFocus();
-                    }
-                    return true;
-                } else {
-                    // Controls are currently visible:
-                    // Check if an options button is focused (Audio, Subtitles, Format, Next episode, Exit)
-                    boolean isOptionFocused = (btnAudioTrack != null && btnAudioTrack.isFocused()) ||
-                            (btnSubtitles != null && btnSubtitles.isFocused()) ||
-                            (btnAspectRatio != null && btnAspectRatio.isFocused()) ||
-                            (btnNextEpisode != null && btnNextEpisode.isFocused()) ||
-                            (btnRotate != null && btnRotate.isFocused()) ||
-                            (btnExit != null && btnExit.isFocused());
-                    if (isOptionFocused) {
-                        return super.dispatchKeyEvent(event);
-                    }
-
-                    // If center Rewind or Forward is focused:
-                    if (btnCenterRew != null && btnCenterRew.isFocused()) {
-                        if (isLive) zappingController.zapPreviousChannel(); else seekRelative(-10000);
-                        return true;
-                    }
-                    if (btnCenterFwd != null && btnCenterFwd.isFocused()) {
-                        if (isLive) zappingController.zapNextChannel(); else seekRelative(10000);
-                        return true;
-                    }
-
-                    // Click 2 (on Center Play button, SeekBar, or default): Resume playback & hide controls!
-                    if (!player.isPlaying()) {
-                        player.play();
-                    }
-                    hideOsdImmediately();
-                    return true;
-                }
-            }
-
-            // 5. LIVE TV D-PAD NAVIGATION (Up/Down always zap channels seamlessly, STRICTLY when live)
-            if (isLive && !isReplayCascade && !singleStreamMode) {
-                if (key == KeyEvent.KEYCODE_DPAD_UP || key == KeyEvent.KEYCODE_CHANNEL_UP || key == KeyEvent.KEYCODE_PAGE_UP) {
-                    zappingController.zapNextChannel();
-                    return true;
-                }
-                if (key == KeyEvent.KEYCODE_DPAD_DOWN || key == KeyEvent.KEYCODE_CHANNEL_DOWN || key == KeyEvent.KEYCODE_PAGE_DOWN) {
-                    zappingController.zapPreviousChannel();
-                    return true;
-                }
-            }
-
-            // 6. VOD / SERIES / REPLAY NAVIGATION (Never zap channels!)
-            if (!isLive || isReplayCascade || singleStreamMode) {
-                if (key == KeyEvent.KEYCODE_CHANNEL_UP || key == KeyEvent.KEYCODE_CHANNEL_DOWN ||
-                        key == KeyEvent.KEYCODE_PAGE_UP || key == KeyEvent.KEYCODE_PAGE_DOWN) {
-                    return true; // Strictly consume & ignore channel zapping keys
-                }
-                if (!isOsdVisible()) {
-                    if (key == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD || key == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                        seekRelative(10000);
-                        showOsd();
-                        return true;
-                    }
-                    if (key == KeyEvent.KEYCODE_MEDIA_REWIND || key == KeyEvent.KEYCODE_DPAD_LEFT) {
-                        seekRelative(-10000);
-                        showOsd();
-                        return true;
-                    }
-                    if (key == KeyEvent.KEYCODE_DPAD_UP || key == KeyEvent.KEYCODE_DPAD_DOWN) {
-                        showOsd();
-                        if (btnCenterPlayPause != null) btnCenterPlayPause.requestFocus();
-                        return true;
-                    }
-                }
-            }
-
-            // 8. Toggle Pause/Play on dedicated Media buttons
-            if (key == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || key == KeyEvent.KEYCODE_MEDIA_PLAY || key == KeyEvent.KEYCODE_MEDIA_PAUSE) {
-                if (player.isPlaying()) {
-                    player.pause();
-                } else {
-                    player.play();
-                }
-                showOsd();
-                return true;
-            }
+        if (remoteController.handleKeyEvent(event)) {
+            return true;
         }
         return super.dispatchKeyEvent(event);
     }
@@ -1877,68 +1649,17 @@ public class PlayerActivity extends AppCompatActivity {
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
-        if (gestureDetector != null && gestureDetector.onTouchEvent(event)) {
+        if (remoteController.onTouchEvent(event)) {
             return true;
         }
         return super.onTouchEvent(event);
     }
 
-    private void toggleScreenOrientation() {
-        int currentOrientation = getResources().getConfiguration().orientation;
-        if (currentOrientation == Configuration.ORIENTATION_LANDSCAPE) {
-            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
-            showZapFeedback("📱 Mode Portrait", "Orientation verticale");
-        } else {
-            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
-            showZapFeedback("📺 Mode Paysage", "Orientation plein écran");
-        }
-        showOsd();
-    }
-
-    private void updatePlayPauseButtonIcon() {
+    void updatePlayPauseButtonIcon() {
         if (btnCenterPlayPause != null) {
             boolean playing = player != null && player.isPlaying();
             btnCenterPlayPause.setText(playing ? "⏸" : "▶");
         }
-    }
-
-    private void togglePlayPause() {
-        if (player == null) return;
-        if (player.isPlaying()) {
-            player.pause();
-            updatePlayPauseButtonIcon();
-            showOsd();
-            showZapFeedback("⏸ Pause", "Lecture suspendue");
-        } else {
-            player.play();
-            updatePlayPauseButtonIcon();
-            hideOsdImmediately();
-            showZapFeedback("▶ Lecture", "Reprise de la lecture");
-        }
-    }
-
-    private void seekRelative(long deltaMs) {
-        if (player == null) return;
-        long pos = player.getCurrentPosition();
-        long dur = player.getDuration();
-        long target = computeSeekTargetMs(pos, deltaMs, dur);
-        player.seekTo(target);
-        if (isReplayCascade) {
-            errorRetryController.lastGoodReplayPos = target;
-        }
-        showOsd();
-        String label = deltaMs > 0 ? "⏩ +" + (deltaMs / 1000) + "s" : "⏪ " + (deltaMs / 1000) + "s";
-        showZapFeedback(label, "");
-    }
-
-    private void toggleAspectRatio() {
-        currentResizeModeIndex = (currentResizeModeIndex + 1) % RESIZE_MODES.length;
-        int mode = RESIZE_MODES[currentResizeModeIndex];
-        String name = RESIZE_MODE_NAMES[currentResizeModeIndex];
-        if (playerView != null) {
-            playerView.setResizeMode(mode);
-        }
-        showZapFeedback("📐 Format d'image", name);
     }
 
     void showZapFeedback(String title, String subtitle) {
