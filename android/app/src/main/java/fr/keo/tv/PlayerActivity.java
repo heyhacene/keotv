@@ -163,18 +163,14 @@ public class PlayerActivity extends AppCompatActivity {
     private PlayerView playerView;
     private LinearLayout osdContainer;
     private final PlayerPositionController positionController = new PlayerPositionController(this);
-    private TextView badgeView;
+    final PlayerErrorRetryController errorRetryController = new PlayerErrorRetryController(this);
+    TextView badgeView;
     private TextView titleView;
     private TextView indexView;
-    private TextView errorView;
-    private final Set<Integer> triedTsFallback = new HashSet<>();
+    TextView errorView;
     boolean isLive = true;
     boolean isReplayCascade = false;
-    private String currentPlaylistId = null;
-    private boolean replayPlaybackEstablished = false;
-    long lastGoodReplayPos = 0L;
-    private int replayMidStreamRetries = 0;
-    private int replayPrematureEndRetries = 0;
+    String currentPlaylistId = null;
 
     static final int REPLAY_ACTION_FAIL = 0;
     static final int REPLAY_ACTION_RECONNECT = 1;
@@ -1127,7 +1123,7 @@ public class PlayerActivity extends AppCompatActivity {
                         long target = seekBar.getProgress() * 1000L;
                         player.seekTo(target);
                         if (isReplayCascade) {
-                            lastGoodReplayPos = target;
+                            errorRetryController.lastGoodReplayPos = target;
                         }
                     }
                     if (player != null && player.isPlaying() && pendingOsdTimeoutMs > 0) {
@@ -1404,13 +1400,7 @@ public class PlayerActivity extends AppCompatActivity {
                 && pendingTitles.get(0).startsWith("[Replay]");
 
         if (isReplayCascade) {
-            replayPlaybackEstablished = false;
-            lastGoodReplayPos = 0L;
-            replayMidStreamRetries = 0;
-            replayPrematureEndRetries = 0;
-            if (badgeView != null) {
-                badgeView.setText(getString(R.string.badge_replay));
-            }
+            errorRetryController.initForReplay();
         }
 
         DataSource.Factory httpFactory = TlsTrust.createHttpDataSourceFactory(
@@ -1477,7 +1467,7 @@ public class PlayerActivity extends AppCompatActivity {
             }
             validUrls.add(u);
             validTitles.add(title);
-            items.add(buildItem(u, title));
+            items.add(errorRetryController.buildItem(u, title));
         }
         pendingUrls = validUrls;
         pendingTitles = validTitles;
@@ -1512,11 +1502,7 @@ public class PlayerActivity extends AppCompatActivity {
         playerListener = new Player.Listener() {
             @Override
             public void onMediaItemTransition(MediaItem mediaItem, int reason) {
-                if (isReplayCascade) {
-                    replayPlaybackEstablished = false;
-                    lastGoodReplayPos = 0L;
-                    replayMidStreamRetries = 0;
-                }
+                errorRetryController.resetForMediaItemTransition();
                 positionController.resetForMediaItemTransition();
 
                 if (badgeView != null && !isLive && !isReplayCascade) {
@@ -1564,50 +1550,10 @@ public class PlayerActivity extends AppCompatActivity {
                 } else if (playbackState == Player.STATE_READY) {
                     if (loadingProgressBar != null) loadingProgressBar.setVisibility(View.GONE);
                     errorView.setVisibility(View.GONE);
-                    if (isReplayCascade) {
-                        replayPlaybackEstablished = true;
-                        replayMidStreamRetries = 0;
-                        replayPrematureEndRetries = 0;
-                        int curIdx = player != null ? player.getCurrentMediaItemIndex() : -1;
-                        if (curIdx >= 0 && curIdx < pendingUrls.size()) {
-                            String winUrl = pendingUrls.get(curIdx);
-                            String winType = getReplayUrlType(winUrl);
-                            SharedPreferences.Editor re = getSharedPreferences("keotv_player", Context.MODE_PRIVATE).edit();
-                            re.putString("working_replay_type", winType);
-                            if (currentPlaylistId != null && !currentPlaylistId.isEmpty()) {
-                                re.putString("working_replay_type_" + currentPlaylistId, winType);
-                            }
-                            re.apply();
-                        }
-                    }
+                    errorRetryController.handleReplayReady();
                 } else if (playbackState == Player.STATE_ENDED) {
                     if (loadingProgressBar != null) loadingProgressBar.setVisibility(View.GONE);
-                    if (isReplayCascade) {
-                        long pos = player != null ? player.getCurrentPosition() : 0L;
-                        long dur = player != null ? player.getDuration() : 0L;
-                        int curIdx = player != null ? player.getCurrentMediaItemIndex() : 0;
-                        int endedAction = decideReplayEndedAction(
-                                replayPlaybackEstablished, pos, dur, replayPrematureEndRetries, curIdx, player != null ? player.getMediaItemCount() : 0);
-                        if (endedAction == REPLAY_ACTION_NEXT_CANDIDATE && player != null) {
-                            replayPlaybackEstablished = false;
-                            lastGoodReplayPos = 0L;
-                            replayMidStreamRetries = 0;
-                            showZapFeedback(getString(R.string.replay_short_label), getString(R.string.replay_connecting, curIdx + 2, player.getMediaItemCount()));
-                            player.seekToDefaultPosition(curIdx + 1);
-                            player.prepare();
-                            player.play();
-                            return;
-                        }
-                        if (endedAction == REPLAY_ACTION_RECONNECT && player != null) {
-                            replayPrematureEndRetries++;
-                            showZapFeedback(getString(R.string.replay_short_label), getString(R.string.replay_reconnecting));
-                            long resumePos = computeReplayReconnectPosMs(pos);
-                            player.seekTo(curIdx, resumePos);
-                            player.prepare();
-                            player.play();
-                            return;
-                        }
-                        showZapFeedback(getString(R.string.replay_short_label), getString(R.string.replay_ended));
+                    if (errorRetryController.handleReplayEnded()) {
                         return;
                     }
                     // Mark current item as completed (100%)
@@ -1622,7 +1568,7 @@ public class PlayerActivity extends AppCompatActivity {
             @Override
             public void onPlayerError(PlaybackException error) {
                 if (loadingProgressBar != null) loadingProgressBar.setVisibility(View.GONE);
-                handlePlayerError(error);
+                errorRetryController.handlePlayerError(error);
             }
 
             @Override
@@ -1783,17 +1729,6 @@ public class PlayerActivity extends AppCompatActivity {
         }
     }
 
-    private MediaItem buildItem(String url, String title) {
-        MediaItem.Builder builder = new MediaItem.Builder()
-                .setUri(url)
-                .setMediaMetadata(new androidx.media3.common.MediaMetadata.Builder().setTitle(title).build());
-        String mimeType = inferMimeType(url, isReplayCascade);
-        if (mimeType != null) {
-            builder.setMimeType(mimeType);
-        }
-        return builder.build();
-    }
-
     private void updateTitle() {
         if (player == null) return;
         MediaItem current = player.getCurrentMediaItem();
@@ -1887,69 +1822,6 @@ public class PlayerActivity extends AppCompatActivity {
                 btnCenterPlayPause.requestFocus();
             }
         }
-    }
-
-    private void handlePlayerError(PlaybackException error) {
-        int index = player.getCurrentMediaItemIndex();
-        MediaItem current = player.getCurrentMediaItem();
-
-        if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
-            player.seekToDefaultPosition();
-            player.prepare();
-            return;
-        }
-
-        // 1. If this is a Replay / Catchup stream (!isLive and multiple fallback URLs were provided)
-        if (isReplayCascade) {
-            int replayAction = decideReplayErrorAction(
-                    replayPlaybackEstablished, lastGoodReplayPos, replayMidStreamRetries, index, player.getMediaItemCount());
-            if (replayAction == REPLAY_ACTION_RECONNECT) {
-                replayMidStreamRetries++;
-                showZapFeedback(getString(R.string.replay_short_label), getString(R.string.replay_reconnecting_retry, replayMidStreamRetries));
-                long resumePos = computeReplayReconnectPosMs(lastGoodReplayPos);
-                player.seekTo(index, resumePos);
-                player.prepare();
-                player.play();
-                return;
-            }
-            if (replayAction == REPLAY_ACTION_NEXT_CANDIDATE) {
-                replayPlaybackEstablished = false;
-                lastGoodReplayPos = 0L;
-                replayMidStreamRetries = 0;
-                showZapFeedback(getString(R.string.replay_short_label), getString(R.string.replay_connecting, index + 2, player.getMediaItemCount()));
-                player.seekToDefaultPosition(index + 1);
-                player.prepare();
-                player.play();
-                return;
-            }
-        }
-
-        // 2. Many Xtream panels only serve live streams as raw MPEG-TS: retry with .ts (or .m3u8)
-        if (current != null && current.localConfiguration != null) {
-            String uri = current.localConfiguration.uri.toString();
-            String fallbackUri = computeStreamExtensionFallbackUrl(uri);
-            if (fallbackUri != null && !triedTsFallback.contains(index)) {
-                triedTsFallback.add(index);
-                MediaItem replacement = new MediaItem.Builder()
-                        .setUri(fallbackUri)
-                        .setMediaMetadata(current.mediaMetadata)
-                        .build();
-                player.replaceMediaItem(index, replacement);
-                player.prepare();
-                player.play();
-                return;
-            }
-        }
-
-        String details = error.getErrorCodeName();
-        Throwable cause = error.getCause();
-        if (cause instanceof HttpDataSource.InvalidResponseCodeException) {
-            details = formatHttpErrorDetails(((HttpDataSource.InvalidResponseCodeException) cause).responseCode);
-        } else if (cause != null && cause.getMessage() != null) {
-            details += " - " + LogSafe.redact(cause.getMessage());
-        }
-        errorView.setText(getString(R.string.player_err_title) + "\n" + details + "\n\n" + getString(R.string.player_err_retry_hint));
-        errorView.setVisibility(View.VISIBLE);
     }
 
     @Override
@@ -2247,7 +2119,7 @@ public class PlayerActivity extends AppCompatActivity {
             List<MediaItem> items = new ArrayList<>();
             for (int i = 0; i < pendingUrls.size(); i++) {
                 String title = i < pendingTitles.size() ? pendingTitles.get(i) : "";
-                items.add(buildItem(pendingUrls.get(i), title));
+                items.add(errorRetryController.buildItem(pendingUrls.get(i), title));
             }
             pre.setMediaItems(items, targetIdx, C.TIME_UNSET);
             // Explicitly disable AUDIO track decoding on prefetch so it NEVER outputs sound or holds audio sinks
@@ -2366,7 +2238,7 @@ public class PlayerActivity extends AppCompatActivity {
         long target = computeSeekTargetMs(pos, deltaMs, dur);
         player.seekTo(target);
         if (isReplayCascade) {
-            lastGoodReplayPos = target;
+            errorRetryController.lastGoodReplayPos = target;
         }
         showOsd();
         String label = deltaMs > 0 ? "⏩ +" + (deltaMs / 1000) + "s" : "⏪ " + (deltaMs / 1000) + "s";
@@ -2819,7 +2691,7 @@ public class PlayerActivity extends AppCompatActivity {
         });
     }
 
-    private void showZapFeedback(String title, String subtitle) {
+    void showZapFeedback(String title, String subtitle) {
         if (zapFeedbackCard == null) return;
         zapHandler.removeCallbacks(hideZapRunnable);
         zapFeedbackTitle.setText(title);

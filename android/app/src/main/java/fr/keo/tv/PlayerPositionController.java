@@ -31,7 +31,7 @@ final class PlayerPositionController {
                 if (activity.isReplayCascade) {
                     long p = activity.player.getCurrentPosition();
                     if (p > 0) {
-                        activity.lastGoodReplayPos = p;
+                        activity.errorRetryController.lastGoodReplayPos = p;
                     }
                 }
                 checkPlaybackProgress();
