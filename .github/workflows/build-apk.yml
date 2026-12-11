@@ -84,7 +84,7 @@ jobs:
 
       - name: Sauvegarde du rapport JaCoCo (Artifact)
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: jacoco-coverage-report
           path: android/app/build/reports/jacoco/
@@ -173,7 +173,7 @@ jobs:
 
       - name: Sauvegarde des rapports de compilation en cas d'erreur
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: gradle-failure-reports
           path: |
@@ -183,7 +183,7 @@ jobs:
             android/app/build/reports/tests/**
 
       - name: Publication de l'APK et de l'AAB Play Store (Artifacts)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: keotv-android-apk
           path: |
