@@ -73,8 +73,13 @@ jobs:
           CSV_REPORT=$(find app/build/reports/jacoco -name "*.csv" 2>/dev/null | head -n 1)
           if [ -n "$CSV_REPORT" ] && [ -f "$CSV_REPORT" ]; then
             echo "=== COUVERTURE JACOCO (CLASSES CLÉS) ==="
-            head -n 1 "$CSV_REPORT"
-            grep -E ",(XtreamClient|M3uClient|KeoDatabase|PlayerActivity|UpdateManager|TlsTrust)," "$CSV_REPORT" || true
+            HEADER=$(head -n 1 "$CSV_REPORT")
+            echo "$HEADER"
+            echo "::notice title=JaCoCoHeader::$HEADER"
+            grep -E ",(XtreamClient|M3uClient|KeoDatabase|PlayerActivity|UpdateManager|TlsTrust)," "$CSV_REPORT" | while IFS= read -r line; do
+              echo "$line"
+              echo "::notice title=JaCoCo::$line"
+            done || true
           fi
 
       - name: Sauvegarde du rapport JaCoCo (Artifact)
