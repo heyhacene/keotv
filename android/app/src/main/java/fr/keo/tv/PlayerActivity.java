@@ -131,11 +131,11 @@ public class PlayerActivity extends AppCompatActivity {
     private boolean singleStreamMode = false;
 
     // Rich EPG info overlay views
-    private LinearLayout epgOverlayCard;
-    private TextView epgNowTitle;
-    private TextView epgNowTime;
-    private TextView epgNowDesc;
-    private TextView epgNextTitle;
+    LinearLayout epgOverlayCard;
+    TextView epgNowTitle;
+    TextView epgNowTime;
+    TextView epgNowDesc;
+    TextView epgNextTitle;
 
     public static class EpgItem {
         public final String title;
@@ -150,8 +150,7 @@ public class PlayerActivity extends AppCompatActivity {
         }
     }
 
-    private final Map<Integer, EpgItem> dynamicEpgCache = new ConcurrentHashMap<>();
-    private final ExecutorService epgFetchExecutor = Executors.newSingleThreadExecutor();
+    private final PlayerEpgOverlayController epgOverlayController = new PlayerEpgOverlayController(this);
 
     // Zap prefetch: a hidden second ExoPlayer pre-buffers the adjacent channel so zapping is a surface swap
     private ExoPlayer prefetchPlayer;
@@ -1837,201 +1836,12 @@ public class PlayerActivity extends AppCompatActivity {
         // Show rich semi-transparent EPG overlay for the currently active channel (Live TV mode)
         if (isLive && epgOverlayCard != null) {
             int currentIdx = (player != null) ? player.getCurrentMediaItemIndex() : pendingIndex;
-            updateEpgOverlayForIndex(currentIdx);
+            epgOverlayController.updateEpgOverlayForIndex(currentIdx);
         }
 
         if (pendingOsdTimeoutMs > 0 && player != null && player.isPlaying()) {
             osdHandler.postDelayed(hideOsdRunnable, pendingOsdTimeoutMs);
         }
-    }
-
-    private void updateEpgOverlayForIndex(int idx) {
-        if (!isLive || epgOverlayCard == null) return;
-
-        // 1. Check in-memory session cache
-        if (dynamicEpgCache.containsKey(idx)) {
-            applyEpgToViews(dynamicEpgCache.get(idx));
-            return;
-        }
-
-        // 2. Check pending EPG lists passed from Web
-        String title = (idx >= 0 && idx < pendingEpgTitles.size()) ? pendingEpgTitles.get(idx) : "";
-        String desc = (idx >= 0 && idx < pendingEpgDescs.size()) ? pendingEpgDescs.get(idx) : "";
-        String time = (idx >= 0 && idx < pendingEpgTimes.size()) ? pendingEpgTimes.get(idx) : "";
-        String next = (idx >= 0 && idx < pendingEpgNextTitles.size()) ? pendingEpgNextTitles.get(idx) : "";
-
-        // If this is the initial index and pendingCurrentProgramTitle was passed, fallback to it
-        if (idx == pendingIndex && TextUtils.isEmpty(title) && !TextUtils.isEmpty(pendingCurrentProgramTitle)) {
-            title = pendingCurrentProgramTitle;
-            desc = pendingCurrentProgramDesc != null ? pendingCurrentProgramDesc : "";
-            time = pendingCurrentProgramTime != null ? pendingCurrentProgramTime : "";
-            next = pendingNextProgramTitle != null ? pendingNextProgramTitle : "";
-        }
-
-        if (!TextUtils.isEmpty(title)) {
-            EpgItem item = new EpgItem(title, time, desc, next);
-            dynamicEpgCache.put(idx, item);
-            applyEpgToViews(item);
-            return;
-        }
-
-        // 3. Fallback: fetch EPG directly from Xtream API in a background thread
-        fetchEpgForIndexAsync(idx);
-    }
-
-    private void applyEpgToViews(EpgItem item) {
-        if (epgOverlayCard == null) return;
-        if (item == null || TextUtils.isEmpty(item.title)) {
-            epgOverlayCard.setVisibility(View.GONE);
-            return;
-        }
-        if (epgNowTitle != null) epgNowTitle.setText(item.title);
-        if (epgNowTime != null) {
-            epgNowTime.setText(item.time != null ? item.time : "");
-            epgNowTime.setVisibility(!TextUtils.isEmpty(item.time) ? View.VISIBLE : View.GONE);
-        }
-        if (epgNowDesc != null) {
-            epgNowDesc.setText(item.desc != null ? item.desc : "");
-            epgNowDesc.setVisibility(!TextUtils.isEmpty(item.desc) ? View.VISIBLE : View.GONE);
-        }
-        if (epgNextTitle != null) {
-            if (!TextUtils.isEmpty(item.next)) {
-                epgNextTitle.setText("⏭  À suivre : " + item.next);
-                epgNextTitle.setVisibility(View.VISIBLE);
-            } else {
-                epgNextTitle.setVisibility(View.GONE);
-            }
-        }
-        epgOverlayCard.setVisibility(View.VISIBLE);
-        epgOverlayCard.animate().cancel();
-        epgOverlayCard.setAlpha(1f);
-        epgOverlayCard.setTranslationY(0f);
-    }
-
-    private void fetchEpgForIndexAsync(int idx) {
-        if (idx < 0 || idx >= pendingUrls.size()) return;
-        String chName = (idx < pendingTitles.size()) ? pendingTitles.get(idx) : "En direct";
-
-        // Display immediate placeholder while fetching over network
-        applyEpgToViews(new EpgItem(chName, "", "Programme en direct", ""));
-
-        String streamUrl = pendingUrls.get(idx);
-        if (TextUtils.isEmpty(streamUrl)) return;
-
-        epgFetchExecutor.execute(() -> {
-            try {
-                // Parse Xtream live stream URL format: http(s)://server:port/[live/]username/password/streamId[.ext]
-                Pattern p = Pattern.compile("^(https?://[^/]+)(?:/live)?/([^/]+)/([^/]+)/(\\d+)(?:\\.[a-zA-Z0-9]+)?");
-                Matcher m = p.matcher(streamUrl);
-                if (!m.find()) return;
-
-                String base = m.group(1);
-                String user = m.group(2);
-                String pass = m.group(3);
-                String streamId = m.group(4);
-
-                String apiUrl = base + "/player_api.php?username=" + URLEncoder.encode(user, "UTF-8")
-                        + "&password=" + URLEncoder.encode(pass, "UTF-8")
-                        + "&action=get_short_epg&stream_id=" + streamId + "&limit=4";
-
-                URL url = new URL(apiUrl);
-                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-                TlsTrust.configureConnection(conn, apiUrl);
-                conn.setConnectTimeout(3000);
-                conn.setReadTimeout(3000);
-                conn.setRequestProperty("User-Agent", pendingUserAgent != null ? pendingUserAgent : "IPTVSmartersPro/3.1.5 (Linux; Android 12)");
-
-                if (conn.getResponseCode() == 200) {
-                    BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream()));
-                    StringBuilder sb = new StringBuilder();
-                    String line;
-                    while ((line = reader.readLine()) != null) sb.append(line);
-                    reader.close();
-
-                    JSONObject json = new JSONObject(sb.toString());
-                    JSONArray listings = json.optJSONArray("epg_listings");
-                    if (listings != null && listings.length() > 0) {
-                        EpgItem parsed = parseEpgJson(listings);
-                        if (parsed != null) {
-                            dynamicEpgCache.put(idx, parsed);
-                            runOnUiThread(() -> {
-                                if (player != null && player.getCurrentMediaItemIndex() == idx) {
-                                    applyEpgToViews(parsed);
-                                }
-                            });
-                        }
-                    }
-                }
-            } catch (Exception e) {
-                LogSafe.w("KeoTV/PlayerActivity", "Échec récupération EPG dynamique lecteur", e);
-            }
-        });
-    }
-
-    private String decodeBase64IfNeeded(String raw) {
-        if (raw == null || raw.isEmpty()) return "";
-        String trimmed = raw.trim();
-        if (trimmed.length() >= 4 && trimmed.length() % 4 == 0 && trimmed.matches("^[A-Za-z0-9+/=]+$")) {
-            try {
-                byte[] decoded = android.util.Base64.decode(trimmed, android.util.Base64.DEFAULT);
-                return new String(decoded, "UTF-8");
-            } catch (Exception ignored) {
-                // ignoré volontairement : texte EPG non encodé en Base64
-            }
-        }
-        return trimmed;
-    }
-
-    private EpgItem parseEpgJson(JSONArray listings) {
-        try {
-            if (listings == null || listings.length() == 0) return null;
-            long nowSec = System.currentTimeMillis() / 1000;
-            JSONObject currentObj = null;
-            JSONObject nextObj = null;
-
-            for (int i = 0; i < listings.length(); i++) {
-                JSONObject item = listings.optJSONObject(i);
-                if (item == null) continue;
-                long start = parseTimestamp(item.optString("start_timestamp"), item.optString("start"));
-                long stop = parseTimestamp(item.optString("stop_timestamp"), item.optString("stop", item.optString("end")));
-                if (stop > nowSec && start <= nowSec) {
-                    currentObj = item;
-                    if (i + 1 < listings.length()) {
-                        nextObj = listings.optJSONObject(i + 1);
-                    }
-                    break;
-                }
-            }
-            if (currentObj == null) {
-                currentObj = listings.optJSONObject(0);
-                if (listings.length() > 1) nextObj = listings.optJSONObject(1);
-            }
-            if (currentObj == null) return null;
-
-            String title = decodeBase64IfNeeded(currentObj.optString("title"));
-            String desc = decodeBase64IfNeeded(currentObj.optString("description"));
-            long startSec = parseTimestamp(currentObj.optString("start_timestamp"), currentObj.optString("start"));
-            long stopSec = parseTimestamp(currentObj.optString("stop_timestamp"), currentObj.optString("stop", currentObj.optString("end")));
-
-            SimpleDateFormat sdf = new SimpleDateFormat("HH:mm", Locale.getDefault());
-            String timeStr = "";
-            if (startSec > 0 && stopSec > 0) {
-                timeStr = sdf.format(new Date(startSec * 1000)) + " - " + sdf.format(new Date(stopSec * 1000));
-            }
-
-            String nextTitle = "";
-            if (nextObj != null) {
-                nextTitle = decodeBase64IfNeeded(nextObj.optString("title"));
-            }
-
-            return new EpgItem(title.isEmpty() ? "Programme en cours" : title, timeStr, desc, nextTitle);
-        } catch (Exception ignored) {
-            return null;
-        }
-    }
-
-    private long parseTimestamp(String rawTs, String dateStr) {
-        return parseEpgTimestampSec(rawTs, dateStr);
     }
 
     private void hideOsdImmediately() {
@@ -2377,7 +2187,7 @@ public class PlayerActivity extends AppCompatActivity {
         updateTitle();
         showOsd();
         if (isLive && epgOverlayCard != null) {
-            updateEpgOverlayForIndex(targetIdx);
+            epgOverlayController.updateEpgOverlayForIndex(targetIdx);
         }
         String channelName = (targetIdx < pendingTitles.size()) ? pendingTitles.get(targetIdx) : "";
         showZapFeedback(direction > 0 ? "▲ Chaîne suivante" : "▼ Chaîne précédente", channelName);
@@ -3043,11 +2853,7 @@ public class PlayerActivity extends AppCompatActivity {
         osdHandler.removeCallbacks(hideOsdRunnable);
         zapHandler.removeCallbacks(hideZapRunnable);
         releasePrefetchPlayer();
-        try {
-            epgFetchExecutor.shutdownNow();
-        } catch (Exception ignored) {
-            // ignoré volontairement : arrêt du pool EPG à la fermeture
-        }
+        epgOverlayController.shutdown();
         if (mediaSession != null) {
             try {
                 mediaSession.release();
