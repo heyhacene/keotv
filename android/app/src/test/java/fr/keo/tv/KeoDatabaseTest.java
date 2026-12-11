@@ -241,4 +241,29 @@ public class KeoDatabaseTest {
         assertEquals(1, db.searchChannels("TF1", "vod", null).size());
         assertEquals(2, db.searchChannels("TF1", "live", null).size());
     }
+
+    @Test
+    public void savePlaylistPreservesEncryptedPrefixAndSurvivesLostKeyGracefully() {
+        KeoDatabase.PlaylistItem pl = makePlaylist("pl_enc", "Offre Chiffrée", "xtream", true);
+        String sealed = "enc_v1:lostKeyOrCorruptedPayloadSample==";
+        pl.password = sealed;
+        db.savePlaylist(pl);
+
+        // Verify stored value in SQLite retains enc_v1: without double encryption
+        android.database.Cursor c = db.getReadableDatabase().rawQuery(
+                "SELECT password FROM playlists WHERE id = ?", new String[]{"pl_enc"});
+        try {
+            assertTrue(c.moveToFirst());
+            String storedRaw = c.getString(0);
+            assertTrue(SecureVault.isEncrypted(storedRaw));
+            assertEquals(sealed, storedRaw);
+        } finally {
+            c.close();
+        }
+
+        // Verify reading back when Keystore key is unavailable never throws and returns empty string
+        List<KeoDatabase.PlaylistItem> all = db.getAllPlaylists();
+        assertEquals(1, all.size());
+        assertEquals("", all.get(0).password);
+    }
 }

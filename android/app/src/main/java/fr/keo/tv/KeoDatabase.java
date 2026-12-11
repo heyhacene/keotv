@@ -46,7 +46,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
             try {
                 db.execSQL("CREATE TABLE IF NOT EXISTS hidden_channels (channel_id TEXT PRIMARY KEY, hidden_at INTEGER)");
             } catch (Throwable t) {
-                android.util.Log.e("KeoDatabase", "hidden_channels creation failed", t);
+                LogSafe.e("KeoDatabase", "hidden_channels creation failed", t);
             }
             ensureColumnsExist(db);
         }
@@ -73,6 +73,8 @@ public class KeoDatabase extends SQLiteOpenHelper {
         ensureColIfMissing(db, chCols, "channels", "rating", "TEXT");
 
         Set<String> catCols = getTableColumnsLower(db, "categories");
+        boolean addedCatPl = !catCols.contains("playlist_id");
+        boolean addedChPl = !chCols.contains("playlist_id");
         ensureColIfMissing(db, catCols, "categories", "is_adult", "INTEGER DEFAULT 0");
         ensureColIfMissing(db, catCols, "categories", "is_hidden", "INTEGER DEFAULT 0");
         ensureColIfMissing(db, catCols, "categories", "playlist_id", "TEXT DEFAULT 'active_xtream'");
@@ -94,6 +96,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
                     + "playlist_id TEXT DEFAULT 'active_xtream', "
                     + "PRIMARY KEY (channel_id, actor_name))");
             Set<String> actorCols = getTableColumnsLower(db, "movie_actors");
+            boolean addedActorPl = !actorCols.contains("playlist_id");
             ensureColIfMissing(db, actorCols, "movie_actors", "playlist_id", "TEXT DEFAULT 'active_xtream'");
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_actor_name ON movie_actors(actor_name)");
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_actor_channel ON movie_actors(channel_id)");
@@ -131,14 +134,24 @@ public class KeoDatabase extends SQLiteOpenHelper {
                         fallbackPlId = pc.getString(0);
                     }
                 } catch (Exception e) {
-                    android.util.Log.w("KeoTV/KeoDatabase", "Échec recherche playlist par défaut", e);
+                    LogSafe.w("KeoTV/KeoDatabase", "Échec recherche playlist par défaut", e);
                 } finally {
                     if (pc != null) try { pc.close(); } catch (Exception ignored) {
                         // ignoré volontairement : fermeture du curseur SQLite
                     }
                 }
-                db.execSQL("UPDATE categories SET playlist_id = ? WHERE playlist_id IS NULL OR playlist_id = ''", new Object[]{fallbackPlId});
-                db.execSQL("UPDATE channels SET playlist_id = ? WHERE playlist_id IS NULL OR playlist_id = ''", new Object[]{fallbackPlId});
+                String catWhere = addedCatPl
+                        ? "playlist_id IS NULL OR playlist_id = '' OR playlist_id = 'active_xtream'"
+                        : "playlist_id IS NULL OR playlist_id = ''";
+                String chWhere = addedChPl
+                        ? "playlist_id IS NULL OR playlist_id = '' OR playlist_id = 'active_xtream'"
+                        : "playlist_id IS NULL OR playlist_id = ''";
+                String actorWhere = addedActorPl
+                        ? "playlist_id IS NULL OR playlist_id = '' OR playlist_id = 'active_xtream'"
+                        : "playlist_id IS NULL OR playlist_id = ''";
+                db.execSQL("UPDATE categories SET playlist_id = ? WHERE " + catWhere, new Object[]{fallbackPlId});
+                db.execSQL("UPDATE channels SET playlist_id = ? WHERE " + chWhere, new Object[]{fallbackPlId});
+                db.execSQL("UPDATE movie_actors SET playlist_id = ? WHERE " + actorWhere, new Object[]{fallbackPlId});
                 db.execSQL("UPDATE playlists SET color_hex = '#38BDF8' WHERE color_hex IS NULL OR color_hex = ''");
                 db.execSQL("UPDATE playlists SET is_enabled = 1 WHERE is_enabled IS NULL");
                 db.execSQL("UPDATE playlists SET sort_order = 0 WHERE sort_order IS NULL");
@@ -146,7 +159,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
             }
             schemaVerified = true;
         } catch (Exception e) {
-            android.util.Log.w("KeoDatabase", "ensureColumnsExist movie_actors failed: " + e.getMessage());
+            LogSafe.w("KeoDatabase", "ensureColumnsExist movie_actors failed", e);
         }
     }
 
@@ -165,7 +178,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
                 }
             }
         } catch (Exception e) {
-            android.util.Log.w("KeoTV/KeoDatabase", "Échec lecture structure de table", e);
+            LogSafe.w("KeoTV/KeoDatabase", "Échec lecture structure de table", e);
         } finally {
             if (c != null) try { c.close(); } catch (Exception ignored) {
                 // ignoré volontairement : fermeture du curseur SQLite
@@ -181,7 +194,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
         try {
             db.execSQL("ALTER TABLE " + table + " ADD COLUMN `" + column + "` " + typeDef);
         } catch (Exception e) {
-            android.util.Log.w("KeoDatabase", "ensureColIfMissing " + table + "." + column + " failed: " + e.getMessage());
+            LogSafe.w("KeoDatabase", "ensureColIfMissing " + table + "." + column + " failed", e);
         }
     }
 
@@ -412,7 +425,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
                     getWritableDatabase().update("playlists", cv, "id = ?", new String[]{item.id});
                 }
             } catch (Exception e) {
-                android.util.Log.w("KeoDatabase", "Migration chiffrement mot de passe ignoree: " + e.getMessage());
+                LogSafe.w("KeoDatabase", "Migration chiffrement mot de passe ignorée", e);
             }
         }
         return item;
@@ -430,7 +443,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
                 list.add(cursorToPlaylist(c, db));
             }
         } catch (Exception e) {
-            android.util.Log.w("KeoDatabase", "getAllPlaylists fallback: " + e.getMessage());
+            LogSafe.w("KeoDatabase", "getAllPlaylists fallback", e);
             if (c != null) { try { c.close(); } catch (Exception ignored) {
                 // ignoré volontairement : fermeture du curseur SQLite
             } c = null; }
@@ -440,7 +453,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
                     list.add(cursorToPlaylist(c, db));
                 }
             } catch (Exception fallbackEx) {
-                android.util.Log.w("KeoTV/KeoDatabase", "Échec requête de repli getAllPlaylists", fallbackEx);
+                LogSafe.w("KeoTV/KeoDatabase", "Échec requête de repli getAllPlaylists", fallbackEx);
             }
         } finally {
             if (c != null) try { c.close(); } catch (Exception ignored) {
@@ -526,7 +539,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
             try {
                 db.execSQL("DELETE FROM movie_actors WHERE playlist_id = ?", new String[]{playlistId});
             } catch (Exception e) {
-                android.util.Log.w("KeoTV/KeoDatabase", "Échec nettoyage movie_actors lors suppression playlist", e);
+                LogSafe.w("KeoTV/KeoDatabase", "Échec nettoyage movie_actors lors suppression playlist", e);
             }
             db.setTransactionSuccessful();
         } finally {
@@ -558,7 +571,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
                 else if ("series".equals(st)) arr[2] = cnt;
             }
         } catch (Exception e) {
-            android.util.Log.w("KeoTV/KeoDatabase", "Échec comptage des chaînes par offre", e);
+            LogSafe.w("KeoTV/KeoDatabase", "Échec comptage des chaînes par offre", e);
         } finally {
             if (c != null) try { c.close(); } catch (Exception ignored) {
                 // ignoré volontairement : fermeture du curseur SQLite
@@ -780,7 +793,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
                 }
             }
         } catch (Exception e) {
-            android.util.Log.w("KeoTV/KeoDatabase", "Échec lecture historique VOD Pour vous", e);
+            LogSafe.w("KeoTV/KeoDatabase", "Échec lecture historique VOD Pour vous", e);
         }
 
         // 2. High-rated and recent movies from SQLite
@@ -800,7 +813,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
             }
             if (c != null) c.close();
         } catch (Exception e) {
-            android.util.Log.w("KeoTV/KeoDatabase", "Échec requête films recommandés", e);
+            LogSafe.w("KeoTV/KeoDatabase", "Échec requête films recommandés", e);
         }
 
         return list;
@@ -855,7 +868,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
                 }
             }
         } catch (Exception e) {
-            android.util.Log.w("KeoTV/KeoDatabase", "Échec lecture séries en cours Pour vous", e);
+            LogSafe.w("KeoTV/KeoDatabase", "Échec lecture séries en cours Pour vous", e);
         }
 
         // 2. High-rated and popular series from SQLite
@@ -875,7 +888,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
             }
             if (c != null) c.close();
         } catch (Exception e) {
-            android.util.Log.w("KeoTV/KeoDatabase", "Échec requête séries recommandées", e);
+            LogSafe.w("KeoTV/KeoDatabase", "Échec requête séries recommandées", e);
         }
 
         return list;
@@ -925,7 +938,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
                 list.add(cursorToChannel(c));
             }
         } catch (Throwable t) {
-            android.util.Log.w("KeoDatabase", "getReplayChannelsByGroup primary query failed: " + t.getMessage());
+            LogSafe.w("KeoDatabase", "getReplayChannelsByGroup primary query failed", t);
             if (c != null) { try { c.close(); } catch (Exception ignored) {
                 // ignoré volontairement : fermeture du curseur SQLite
             } c = null; }
@@ -935,7 +948,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
                     list.add(cursorToChannel(c));
                 }
             } catch (Throwable t2) {
-                android.util.Log.e("KeoDatabase", "getReplayChannelsByGroup fallback failed: " + t2.getMessage());
+                LogSafe.e("KeoDatabase", "getReplayChannelsByGroup fallback failed", t2);
             }
         } finally {
             if (c != null) {
@@ -976,7 +989,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
                 list.add(cursorToChannel(c));
             }
         } catch (Throwable t) {
-            android.util.Log.w("KeoDatabase", "getChannelsByGroup primary query failed: " + t.getMessage());
+            LogSafe.w("KeoDatabase", "getChannelsByGroup primary query failed", t);
             if (c != null) { try { c.close(); } catch (Exception ignored) {
                 // ignoré volontairement : fermeture du curseur SQLite
             } c = null; }
@@ -986,7 +999,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
                     list.add(cursorToChannel(c));
                 }
             } catch (Throwable t2) {
-                android.util.Log.e("KeoDatabase", "getChannelsByGroup fallback failed: " + t2.getMessage());
+                LogSafe.e("KeoDatabase", "getChannelsByGroup fallback failed", t2);
             }
         } finally {
             if (c != null) {
@@ -1025,7 +1038,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
                 list.add(cursorToChannel(c));
             }
         } catch (Throwable t) {
-            android.util.Log.w("KeoDatabase", "getFavoriteChannels primary failed: " + t.getMessage());
+            LogSafe.w("KeoDatabase", "getFavoriteChannels primary failed", t);
             if (c != null) { try { c.close(); } catch (Exception ignored) {
                 // ignoré volontairement : fermeture du curseur SQLite
             } c = null; }
@@ -1042,7 +1055,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
                     list.add(cursorToChannel(c));
                 }
             } catch (Throwable t2) {
-                android.util.Log.e("KeoDatabase", "getFavoriteChannels fallback failed: " + t2.getMessage());
+                LogSafe.e("KeoDatabase", "getFavoriteChannels fallback failed", t2);
             }
         } finally {
             if (c != null) {
@@ -1088,7 +1101,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
                 list.add(c.getString(0));
             }
         } catch (Exception e) {
-            android.util.Log.e("KeoDatabase", "getFavoriteChannelIds error: " + e.getMessage());
+            LogSafe.e("KeoDatabase", "getFavoriteChannelIds error", e);
         } finally {
             if (c != null) try { c.close(); } catch (Exception ignored) {
                 // ignoré volontairement : fermeture du curseur SQLite
@@ -1107,7 +1120,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
             }
             setSetting("cloud_pending_favorites", arr.toString());
         } catch (Exception e) {
-            android.util.Log.w("KeoTV/KeoDatabase", "Échec sauvegarde favoris Cloud en attente", e);
+            LogSafe.w("KeoTV/KeoDatabase", "Échec sauvegarde favoris Cloud en attente", e);
         }
 
         SQLiteDatabase db = getWritableDatabase();
@@ -1122,7 +1135,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
             }
             db.setTransactionSuccessful();
         } catch (Exception e) {
-            android.util.Log.e("KeoDatabase", "restoreFavorites error: " + e.getMessage());
+            LogSafe.e("KeoDatabase", "restoreFavorites error", e);
         } finally {
             db.endTransaction();
         }
@@ -1141,7 +1154,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
                 }
             }
         } catch (Exception e) {
-            android.util.Log.w("KeoTV/KeoDatabase", "Échec lecture favoris Cloud en attente", e);
+            LogSafe.w("KeoTV/KeoDatabase", "Échec lecture favoris Cloud en attente", e);
         }
         return list;
     }
@@ -1157,7 +1170,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
                 if (id != null && !id.isEmpty()) list.add(id);
             }
         } catch (Exception e) {
-            android.util.Log.e("KeoDatabase", "getHiddenCategoryIds error: " + e.getMessage());
+            LogSafe.e("KeoDatabase", "getHiddenCategoryIds error", e);
         } finally {
             if (c != null) try { c.close(); } catch (Exception ignored) {
                 // ignoré volontairement : fermeture du curseur SQLite
@@ -1178,7 +1191,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
                 }
             }
         } catch (Exception e) {
-            android.util.Log.w("KeoTV/KeoDatabase", "Échec lecture bouquets masqués Cloud en attente", e);
+            LogSafe.w("KeoTV/KeoDatabase", "Échec lecture bouquets masqués Cloud en attente", e);
         }
         return list;
     }
@@ -1192,7 +1205,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
             }
             setSetting("cloud_pending_hidden_groups", arr.toString());
         } catch (Exception e) {
-            android.util.Log.w("KeoTV/KeoDatabase", "Échec sauvegarde bouquets masqués Cloud en attente", e);
+            LogSafe.w("KeoTV/KeoDatabase", "Échec sauvegarde bouquets masqués Cloud en attente", e);
         }
 
         SQLiteDatabase db = getWritableDatabase();
@@ -1206,7 +1219,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
             }
             db.setTransactionSuccessful();
         } catch (Exception e) {
-            android.util.Log.e("KeoDatabase", "restoreHiddenCategories error: " + e.getMessage());
+            LogSafe.e("KeoDatabase", "restoreHiddenCategories error", e);
         } finally {
             db.endTransaction();
         }
@@ -1227,7 +1240,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
             }
             db.setTransactionSuccessful();
         } catch (Exception e) {
-            android.util.Log.e("KeoDatabase", "restoreHiddenChannels error: " + e.getMessage());
+            LogSafe.e("KeoDatabase", "restoreHiddenChannels error", e);
         } finally {
             db.endTransaction();
         }
@@ -1256,7 +1269,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
                 setSetting("cloud_pending_favorites", "");
             }
         } catch (Exception e) {
-            android.util.Log.e("KeoDatabase", "applyPendingCloudState favs error: " + e.getMessage());
+            LogSafe.e("KeoDatabase", "applyPendingCloudState favs error", e);
         }
 
         try {
@@ -1281,7 +1294,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
                 setSetting("cloud_pending_hidden_groups", "");
             }
         } catch (Exception e) {
-            android.util.Log.e("KeoDatabase", "applyPendingCloudState cats error: " + e.getMessage());
+            LogSafe.e("KeoDatabase", "applyPendingCloudState cats error", e);
         }
     }
 
@@ -1474,7 +1487,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
                 android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
                 ensureVodCatalogIndex();
             } catch (Throwable ex) {
-                android.util.Log.w("KeoTV/KeoDatabase", "Échec préchauffage index de recherche", ex);
+                LogSafe.w("KeoTV/KeoDatabase", "Échec préchauffage index de recherche", ex);
             }
         }, "KeoSearchIndexWarmup");
         t.setDaemon(true);
@@ -1559,7 +1572,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
                     }
                 }
             } catch (Throwable t) {
-                android.util.Log.w("KeoDatabase", "ensureVodCatalogIndex primary failed: " + t.getMessage());
+                LogSafe.w("KeoDatabase", "ensureVodCatalogIndex primary failed", t);
                 if (c != null) { try { c.close(); } catch (Exception ignored) {
                     // ignoré volontairement : fermeture du curseur SQLite
                 } c = null; }
@@ -1585,7 +1598,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
                         }
                     }
                 } catch (Throwable fallbackEx) {
-                    android.util.Log.w("KeoTV/KeoDatabase", "Échec repli indexation catalogue VOD", fallbackEx);
+                    LogSafe.w("KeoTV/KeoDatabase", "Échec repli indexation catalogue VOD", fallbackEx);
                 }
             } finally {
                 if (c != null) try { c.close(); } catch (Exception ignored) {
@@ -2129,7 +2142,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
                         }
                     }
                 } catch (Throwable fallbackEx) {
-                    android.util.Log.w("KeoTV/KeoDatabase", "Échec repli chargement chaînes par ID", fallbackEx);
+                    LogSafe.w("KeoTV/KeoDatabase", "Échec repli chargement chaînes par ID", fallbackEx);
                 }
             } finally {
                 if (c != null) try { c.close(); } catch (Exception ignored) {
@@ -2163,7 +2176,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
                 return filtered;
             }
         } catch (Throwable t) {
-            android.util.Log.w("KeoTV/KeoDatabase", "Échec filtrage chaînes masquées en recherche", t);
+            LogSafe.w("KeoTV/KeoDatabase", "Échec filtrage chaînes masquées en recherche", t);
         }
         return res;
     }
@@ -2651,7 +2664,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
             }
             db.setTransactionSuccessful();
         } catch (Exception e) {
-            android.util.Log.w("KeoDatabase", "indexPersonForChannels error: " + e.getMessage());
+            LogSafe.w("KeoDatabase", "indexPersonForChannels error", e);
         } finally {
             db.endTransaction();
         }
@@ -2676,7 +2689,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
                 }
             }
         } catch (Exception e) {
-            android.util.Log.w("KeoDatabase", "saveActorsForChannel error: " + e.getMessage());
+            LogSafe.w("KeoDatabase", "saveActorsForChannel error", e);
         }
     }
 
@@ -2757,7 +2770,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
 
             db.setTransactionSuccessful();
         } catch (Exception e) {
-            android.util.Log.e("KeoDatabase", "updateChannelMetadata failed: " + e.getMessage());
+            LogSafe.e("KeoDatabase", "updateChannelMetadata failed", e);
         } finally {
             db.endTransaction();
         }
@@ -2787,13 +2800,13 @@ public class KeoDatabase extends SQLiteOpenHelper {
         try {
             doBulkInsertCategories(db, categories, typeToClear, targetPlId);
         } catch (android.database.sqlite.SQLiteException e) {
-            android.util.Log.e("KeoDatabase", "bulkInsertCategories failed, repairing schema: " + e.getMessage());
+            LogSafe.e("KeoDatabase", "bulkInsertCategories failed, repairing schema", e);
             try {
                 db.execSQL("DROP TABLE IF EXISTS categories");
                 onCreate(db);
                 doBulkInsertCategories(db, categories, typeToClear, targetPlId);
             } catch (Exception retryEx) {
-                android.util.Log.e("KeoDatabase", "Retry bulkInsertCategories failed: " + retryEx.getMessage());
+                LogSafe.e("KeoDatabase", "Retry bulkInsertCategories failed", retryEx);
             }
         }
     }
@@ -2810,7 +2823,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
                     customPrefs.put(c.getString(0), new int[]{c.getInt(1), c.getInt(2)});
                 }
             } catch (Exception e) {
-                android.util.Log.w("KeoTV/KeoDatabase", "Échec lecture préférences de tri des bouquets", e);
+                LogSafe.w("KeoTV/KeoDatabase", "Échec lecture préférences de tri des bouquets", e);
             } finally {
                 if (c != null) c.close();
             }
@@ -2863,11 +2876,11 @@ public class KeoDatabase extends SQLiteOpenHelper {
         try {
             doBulkInsertChannels(db, channels, typeToClear, targetPlId);
         } catch (Throwable e) {
-            android.util.Log.e("KeoDatabase", "bulkInsertChannels failed: " + e.getMessage());
+            LogSafe.e("KeoDatabase", "bulkInsertChannels failed", e);
             try {
                 doBaseBulkInsertChannels(db, channels, typeToClear, targetPlId);
             } catch (Throwable retryEx) {
-                android.util.Log.e("KeoDatabase", "Fallback base bulkInsertChannels failed: " + retryEx.getMessage());
+                LogSafe.e("KeoDatabase", "Fallback base bulkInsertChannels failed", retryEx);
             }
         }
         invalidateVodCatalogCache();
@@ -2885,7 +2898,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
                         existingFavIds.add(fc.getString(0));
                     }
                 } catch (Exception e) {
-                    android.util.Log.w("KeoTV/KeoDatabase", "Échec préservation des favoris existants", e);
+                    LogSafe.w("KeoTV/KeoDatabase", "Échec préservation des favoris existants", e);
                 } finally {
                     if (fc != null) try { fc.close(); } catch (Exception ignored) {
                         // ignoré volontairement : fermeture du curseur SQLite
@@ -2947,7 +2960,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
                         }
                     }
                 } catch (Exception e) {
-                    android.util.Log.w("KeoTV/KeoDatabase", "Échec préservation métadonnées chaînes/VOD", e);
+                    LogSafe.w("KeoTV/KeoDatabase", "Échec préservation métadonnées chaînes/VOD", e);
                 } finally {
                     if (mc != null) try { mc.close(); } catch (Exception ignored) {
                         // ignoré volontairement : fermeture du curseur SQLite
@@ -2960,7 +2973,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
                     db.execSQL("DELETE FROM movie_actors WHERE stream_type = ? AND playlist_id = ?",
                             new String[]{typeToClear, playlistId});
                 } catch (Exception e) {
-                    android.util.Log.w("KeoTV/KeoDatabase", "Échec nettoyage table movie_actors", e);
+                    LogSafe.w("KeoTV/KeoDatabase", "Échec nettoyage table movie_actors", e);
                 }
             }
             SQLiteStatement stmt = db.compileStatement(
@@ -2972,7 +2985,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
                 actorStmt = db.compileStatement(
                         "INSERT OR IGNORE INTO movie_actors (channel_id, actor_name, stream_type, playlist_id) VALUES (?, ?, ?, ?)");
             } catch (Exception e) {
-                android.util.Log.w("KeoTV/KeoDatabase", "Échec préparation insertion movie_actors", e);
+                LogSafe.w("KeoTV/KeoDatabase", "Échec préparation insertion movie_actors", e);
             }
 
             for (ChannelItem ch : channels) {
@@ -3024,7 +3037,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
                             }
                         }
                     } catch (Exception e) {
-                        android.util.Log.w("KeoTV/KeoDatabase", "Échec insertion acteurs VOD", e);
+                        LogSafe.w("KeoTV/KeoDatabase", "Échec insertion acteurs VOD", e);
                     }
                 }
             }
@@ -3099,7 +3112,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
             c = db.rawQuery("SELECT channel_id FROM hidden_channels", null);
             while (c.moveToNext()) ids.add(c.getString(0));
         } catch (Throwable t) {
-            android.util.Log.w("KeoTV/KeoDatabase", "Échec lecture des identifiants de chaînes masquées", t);
+            LogSafe.w("KeoTV/KeoDatabase", "Échec lecture des identifiants de chaînes masquées", t);
         } finally {
             if (c != null) c.close();
         }
@@ -3115,7 +3128,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
             c = db.rawQuery("SELECT h.channel_id, c.name, c.group_name FROM hidden_channels h LEFT JOIN channels c ON c.id = h.channel_id ORDER BY c.name COLLATE NOCASE ASC", null);
             while (c.moveToNext()) out.add(new String[]{c.getString(0), c.getString(1), c.getString(2)});
         } catch (Throwable t) {
-            android.util.Log.w("KeoTV/KeoDatabase", "Échec lecture liste des chaînes masquées", t);
+            LogSafe.w("KeoTV/KeoDatabase", "Échec lecture liste des chaînes masquées", t);
         } finally {
             if (c != null) c.close();
         }

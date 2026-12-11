@@ -61,4 +61,20 @@ public class SecureVaultTest {
         assertFalse(SecureVault.isEncrypted(""));
         assertFalse(SecureVault.isEncrypted(null));
     }
+
+    @Test
+    public void encryptIsIdempotentForAlreadyEncryptedValues() {
+        String alreadyEncrypted = "enc_v1:ZmFrZUFsc29JdlBheWxvYWQ=";
+        assertEquals(alreadyEncrypted, SecureVault.encrypt(alreadyEncrypted));
+        assertEquals("", SecureVault.encrypt(""));
+        assertEquals("", SecureVault.encrypt(null));
+    }
+
+    @Test
+    public void decryptCorruptedOrLostKeyPayloadNeverCrashes() {
+        assertEquals("", SecureVault.decrypt("enc_v1:not_valid_base64_or_missing_keystore_key!!!"));
+        assertEquals("", SecureVault.decrypt("enc_v1:AA=="));
+        assertEquals("", SecureVault.decrypt(""));
+        assertEquals("", SecureVault.decrypt(null));
+    }
 }

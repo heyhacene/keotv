@@ -196,7 +196,7 @@ public final class CloudSyncManager {
 
             return new String[]{accessToken, userId, null};
         } catch (Exception e) {
-            return new String[]{null, null, e.getMessage() != null ? e.getMessage() : "Erreur réseau"};
+            return new String[]{null, null, e.getMessage() != null ? LogSafe.redact(e.getMessage()) : "Erreur réseau"};
         }
     }
 
@@ -276,7 +276,7 @@ public final class CloudSyncManager {
 
             return new String[]{newAccess, newUid};
         } catch (Exception e) {
-            Log.w(TAG, "Supabase token refresh failed: " + e.getMessage());
+            LogSafe.w(TAG, "Supabase token refresh failed", e);
             return null;
         }
     }
@@ -416,7 +416,7 @@ public final class CloudSyncManager {
             delConn.disconnect();
             return new DeleteResult(false, err);
         } catch (Exception e) {
-            return new DeleteResult(false, e.getMessage() != null ? e.getMessage() : "Erreur réseau");
+            return new DeleteResult(false, e.getMessage() != null ? LogSafe.redact(e.getMessage()) : "Erreur réseau");
         }
     }
 
@@ -439,7 +439,7 @@ public final class CloudSyncManager {
                 }
             }
         } catch (Exception e) {
-            Log.w(TAG, "Error parsing list field " + field + ": " + e.getMessage());
+            LogSafe.w(TAG, "Error parsing list field " + field, e);
         }
         return out;
     }

@@ -684,7 +684,7 @@ final class EpgReplayDialogs {
             Intent intent = new Intent(host, PlayerActivity.class);
             host.startActivity(intent);
         } catch (Exception e) {
-            Toast.makeText(host, "Erreur lecture Replay : " + e.getMessage(), Toast.LENGTH_LONG).show();
+            Toast.makeText(host, "Erreur lecture Replay : " + LogSafe.redact(e.getMessage()), Toast.LENGTH_LONG).show();
         }
     }
 

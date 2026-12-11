@@ -1,4 +1,9 @@
 apply plugin: 'com.android.application'
+apply plugin: 'jacoco'
+
+jacoco {
+    toolVersion = "0.8.12"
+}
 
 android {
     namespace = "fr.keo.tv"
@@ -50,6 +55,10 @@ android {
             returnDefaultValues = true
             includeAndroidResources = true
             all {
+                jacoco {
+                    includeNoLocationClasses = true
+                    excludes = ['jdk.internal.*']
+                }
                 jvmArgs += [
                     "--add-opens=java.base/java.lang=ALL-UNNAMED",
                     "--add-opens=java.base/java.util=ALL-UNNAMED",
@@ -93,4 +102,41 @@ dependencies {
     testImplementation 'androidx.test:core:1.6.1'
     androidTestImplementation 'androidx.test.ext:junit:1.2.1'
     androidTestImplementation 'androidx.test.espresso:espresso-core:3.6.1'
+}
+
+tasks.register('jacocoDirectDebugUnitTestReport', org.gradle.testing.jacoco.tasks.JacocoReport) {
+    dependsOn 'testDirectDebugUnitTest'
+    group = 'Reporting'
+    description = 'Génère le rapport de couverture JaCoCo (HTML/XML/CSV) sans seuil bloquant.'
+
+    reports {
+        xml.required = true
+        csv.required = true
+        html.required = true
+    }
+
+    def classExcludes = [
+            '**/R.class',
+            '**/R$*.class',
+            '**/BuildConfig.*',
+            '**/Manifest*.*',
+            '**/*Test*.*'
+    ]
+    def javaClassesNew = fileTree(
+            dir: "${buildDir}/intermediates/javac/directDebug/compileDirectDebugJavaWithJavac/classes",
+            includes: ['**/fr/keo/tv/**/*.class'],
+            excludes: classExcludes
+    )
+    def javaClassesLegacy = fileTree(
+            dir: "${buildDir}/intermediates/javac/directDebug/classes",
+            includes: ['**/fr/keo/tv/**/*.class'],
+            excludes: classExcludes
+    )
+
+    sourceDirectories.setFrom(files("${projectDir}/src/main/java"))
+    classDirectories.setFrom(files(javaClassesNew, javaClassesLegacy))
+    executionData.setFrom(fileTree(dir: buildDir, includes: [
+            'jacoco/testDirectDebugUnitTest.exec',
+            'outputs/unit_test_code_coverage/directDebugUnitTest/testDirectDebugUnitTest.exec'
+    ]))
 }

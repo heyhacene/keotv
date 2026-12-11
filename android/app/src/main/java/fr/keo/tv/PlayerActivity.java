@@ -176,6 +176,199 @@ public class PlayerActivity extends AppCompatActivity {
     private int replayMidStreamRetries = 0;
     private int replayPrematureEndRetries = 0;
 
+    static final int REPLAY_ACTION_FAIL = 0;
+    static final int REPLAY_ACTION_RECONNECT = 1;
+    static final int REPLAY_ACTION_NEXT_CANDIDATE = 2;
+
+    static int computeZapTargetIndex(int currentIdx, int direction, int total) {
+        if (total <= 1) {
+            return total <= 0 ? 0 : Math.max(0, Math.min(currentIdx, total - 1));
+        }
+        return ((currentIdx + direction) % total + total) % total;
+    }
+
+    static long computeSeekTargetMs(long currentPosMs, long deltaMs, long durationMs) {
+        long target = Math.max(0L, currentPosMs + deltaMs);
+        if (durationMs > 0 && target > durationMs) {
+            target = durationMs;
+        }
+        return target;
+    }
+
+    static long resolveInitialStartPositionMs(boolean isLive, boolean isReplayCascade, boolean forceRestart,
+                                              long pendingStartPosMs, long savedPosMs) {
+        if (isLive || isReplayCascade) return C.TIME_UNSET;
+        if (forceRestart) return 0L;
+        if (pendingStartPosMs > 15000L) return pendingStartPosMs;
+        if (savedPosMs > 15000L) return savedPosMs;
+        return C.TIME_UNSET;
+    }
+
+    static long resolveResumePositionMs(long posMs, long durationMs, boolean completed) {
+        if (completed || posMs <= 0L) return 0L;
+        if (durationMs > 0L && (posMs >= durationMs - 45000L || ((double) posMs / durationMs) >= 0.94)) {
+            return 0L;
+        }
+        return posMs;
+    }
+
+    static boolean shouldSavePlaybackPosition(long posMs, long durationMs, boolean forceCompleted) {
+        if (durationMs <= 0L || durationMs == C.TIME_UNSET) return false;
+        return forceCompleted || posMs >= 15000L;
+    }
+
+    static boolean isPlaybackCompleted(long posMs, long durationMs, boolean forceCompleted) {
+        return forceCompleted || (durationMs > 60000L && (posMs >= durationMs - 45000L || ((double) posMs / durationMs) >= 0.94));
+    }
+
+    static String[] resolvePreferredAudioLanguages(String audioPref) {
+        if (audioPref == null || audioPref.trim().isEmpty()) return null;
+        String lower = audioPref.trim().toLowerCase(Locale.ROOT);
+        if (lower.contains("vo")) {
+            return new String[]{"eng", "en", "original", "und"};
+        }
+        if (lower.contains("vf") || lower.contains("fr")) {
+            return new String[]{"fra", "fre", "fr"};
+        }
+        if (lower.contains("en") || lower.contains("eng")) {
+            return new String[]{"eng", "en", "original", "und"};
+        }
+        return new String[]{lower};
+    }
+
+    static boolean isSubtitleDisabledPref(String subPref) {
+        if (subPref == null) return false;
+        String lower = subPref.trim().toLowerCase(Locale.ROOT);
+        return lower.equals("none") || lower.equals("sans") || lower.equals("off");
+    }
+
+    static String[] resolvePreferredSubtitleLanguages(String subPref) {
+        if (subPref == null || subPref.trim().isEmpty() || isSubtitleDisabledPref(subPref)) return null;
+        String lower = subPref.trim().toLowerCase(Locale.ROOT);
+        if (lower.contains("fr")) {
+            return new String[]{"fra", "fre", "fr"};
+        }
+        if (lower.contains("en")) {
+            return new String[]{"eng", "en"};
+        }
+        return new String[]{lower};
+    }
+
+    static boolean matchesAudioTrackPref(String audioPref, String trackLang, String trackLabel) {
+        if (audioPref == null || audioPref.trim().isEmpty()) return false;
+        String lower = audioPref.toLowerCase(Locale.ROOT);
+        String lang = trackLang != null ? trackLang.toLowerCase(Locale.ROOT) : "";
+        String label = trackLabel != null ? trackLabel.toLowerCase(Locale.ROOT) : "";
+        if (lower.contains("vo")) {
+            return lang.contains("en") || lang.contains("eng") || "und".equals(lang)
+                    || label.contains("eng") || label.contains("english") || label.contains("original");
+        }
+        if (lower.contains("vf") || lower.contains("fr")) {
+            return lang.contains("fr") || lang.contains("fre") || lang.contains("fra")
+                    || label.contains("french") || label.contains("francais") || label.contains("français");
+        }
+        if (lower.contains("en")) {
+            return lang.contains("en") || lang.contains("eng")
+                    || label.contains("eng") || label.contains("english");
+        }
+        return (!lang.isEmpty() && (lang.contains(lower) || lower.contains(lang)))
+                || (!label.isEmpty() && (label.contains(lower) || lower.contains(label)));
+    }
+
+    static boolean matchesSubtitleTrackPref(String subPref, String trackLang, String trackLabel) {
+        if (subPref == null || subPref.trim().isEmpty() || isSubtitleDisabledPref(subPref)) return false;
+        String lower = subPref.toLowerCase(Locale.ROOT);
+        String lang = trackLang != null ? trackLang.toLowerCase(Locale.ROOT) : "";
+        String label = trackLabel != null ? trackLabel.toLowerCase(Locale.ROOT) : "";
+        boolean matches = (!lang.isEmpty() && (lang.contains(lower) || lower.contains(lang)))
+                || (!label.isEmpty() && (label.contains(lower) || lower.contains(label)));
+        if (lower.contains("fr")
+                && (lang.contains("fr") || lang.contains("fra") || lang.contains("fre") || label.contains("french") || label.contains("francais"))) {
+            matches = true;
+        } else if (lower.contains("en")
+                && (lang.contains("en") || lang.contains("eng") || label.contains("english"))) {
+            matches = true;
+        }
+        return matches;
+    }
+
+    static String inferMimeType(String url, boolean isReplayCascade) {
+        if (url == null) return null;
+        String lower = url.toLowerCase(Locale.ROOT);
+        if (lower.contains(".m3u8")) return MimeTypes.APPLICATION_M3U8;
+        if (lower.contains(".mpd")) return MimeTypes.APPLICATION_MPD;
+        if (!isReplayCascade && (lower.endsWith(".ts") || lower.contains(".ts?"))) {
+            return MimeTypes.VIDEO_MP2T;
+        }
+        return null;
+    }
+
+    static String computeStreamExtensionFallbackUrl(String uri) {
+        if (uri == null) return null;
+        if (uri.endsWith(".m3u8")) {
+            return uri.substring(0, uri.length() - 5) + ".ts";
+        }
+        if (uri.endsWith(".ts")) {
+            return uri.substring(0, uri.length() - 3) + ".m3u8";
+        }
+        return null;
+    }
+
+    static long computeReplayReconnectPosMs(long posMs) {
+        return Math.max(0L, posMs - 2000L);
+    }
+
+    static int decideReplayErrorAction(boolean playbackEstablished, long lastGoodPosMs, int midStreamRetries,
+                                       int currentIndex, int mediaItemCount) {
+        if (playbackEstablished && lastGoodPosMs > 3000L && midStreamRetries < 4) {
+            return REPLAY_ACTION_RECONNECT;
+        }
+        if (currentIndex < mediaItemCount - 1) {
+            return REPLAY_ACTION_NEXT_CANDIDATE;
+        }
+        return REPLAY_ACTION_FAIL;
+    }
+
+    static int decideReplayEndedAction(boolean playbackEstablished, long posMs, long durMs, int prematureEndRetries,
+                                       int currentIndex, int mediaItemCount) {
+        if ((!playbackEstablished || posMs < 3000L) && currentIndex < mediaItemCount - 1) {
+            return REPLAY_ACTION_NEXT_CANDIDATE;
+        }
+        if (durMs > 60000L && posMs >= 3000L && posMs < (durMs - 45000L) && prematureEndRetries < 4) {
+            return REPLAY_ACTION_RECONNECT;
+        }
+        return REPLAY_ACTION_FAIL;
+    }
+
+    static String formatHttpErrorDetails(int responseCode) {
+        String details = "HTTP " + responseCode;
+        if (responseCode == 401 || responseCode == 403) {
+            details += " (accès refusé par le serveur : abonnement expiré ou nombre de connexions atteint)";
+        } else if (responseCode == 404) {
+            details += " (flux ou archive replay introuvable sur le serveur)";
+        } else if (responseCode == 884 || responseCode == 509 || responseCode == 429) {
+            details += " (trop de connexions simultanées)";
+        }
+        return details;
+    }
+
+    static long parseEpgTimestampSec(String rawTs, String dateStr) {
+        try {
+            if (rawTs != null && !rawTs.isEmpty()) {
+                long val = Long.parseLong(rawTs.trim());
+                return val > 10000000000L ? (val / 1000L) : val;
+            }
+            if (dateStr != null && !dateStr.isEmpty()) {
+                SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
+                Date d = sdf.parse(dateStr.trim());
+                if (d != null) return d.getTime() / 1000L;
+            }
+        } catch (Exception ignored) {
+            // ignoré volontairement : format d'horodatage EPG facultatif invalide
+        }
+        return 0L;
+    }
+
     public static String getReplayUrlType(String url) {
         if (url == null) return "unknown";
         String pathOnly = url.replaceFirst("^https?://[^/]+", "");
@@ -1309,7 +1502,7 @@ public class PlayerActivity extends AppCompatActivity {
                     .setId("keotv_session_" + System.currentTimeMillis())
                     .build();
         } catch (Exception e) {
-            android.util.Log.w("KeoTV/PlayerActivity", "Échec création MediaSession", e);
+            LogSafe.w("KeoTV/PlayerActivity", "Échec création MediaSession", e);
         }
 
         List<MediaItem> items = new ArrayList<>();
@@ -1339,20 +1532,15 @@ public class PlayerActivity extends AppCompatActivity {
         String startUrl = pendingUrls.get(start);
 
         // Determine start/resume position for VOD Movies and Series Episodes (never for Live TV or Replay)
-        long startPosMs = C.TIME_UNSET;
-        if (!isLive && !isReplayCascade && !startUrl.isEmpty()) {
-            if (pendingForceRestart) {
-                clearSavedPositionForUrl(startUrl);
-                startPosMs = 0L;
-            } else if (pendingStartPositionMs > 15000L) {
-                startPosMs = pendingStartPositionMs;
-            } else {
-                long savedPos = getSavedPositionForUrl(startUrl);
-                if (savedPos > 15000L) {
-                    startPosMs = savedPos;
-                }
-            }
+        long savedPos = (!isLive && !isReplayCascade && !startUrl.isEmpty()
+                && !pendingForceRestart && pendingStartPositionMs <= 15000L)
+                ? getSavedPositionForUrl(startUrl) : 0L;
+        if (!isLive && !isReplayCascade && !startUrl.isEmpty() && pendingForceRestart) {
+            clearSavedPositionForUrl(startUrl);
         }
+        long startPosMs = !startUrl.isEmpty()
+                ? resolveInitialStartPositionMs(isLive, isReplayCascade, pendingForceRestart, pendingStartPositionMs, savedPos)
+                : C.TIME_UNSET;
         // Reset static hand-over flags so subsequent transitions don't reuse them
         pendingStartPositionMs = 0L;
         pendingForceRestart = false;
@@ -1445,8 +1633,9 @@ public class PlayerActivity extends AppCompatActivity {
                         long pos = player != null ? player.getCurrentPosition() : 0L;
                         long dur = player != null ? player.getDuration() : 0L;
                         int curIdx = player != null ? player.getCurrentMediaItemIndex() : 0;
-                        // Empty 0-byte HTTP 200 response on initial candidate URL: advance to next format immediately
-                        if ((!replayPlaybackEstablished || pos < 3000L) && player != null && curIdx < player.getMediaItemCount() - 1) {
+                        int endedAction = decideReplayEndedAction(
+                                replayPlaybackEstablished, pos, dur, replayPrematureEndRetries, curIdx, player != null ? player.getMediaItemCount() : 0);
+                        if (endedAction == REPLAY_ACTION_NEXT_CANDIDATE && player != null) {
                             replayPlaybackEstablished = false;
                             lastGoodReplayPos = 0L;
                             replayMidStreamRetries = 0;
@@ -1456,11 +1645,10 @@ public class PlayerActivity extends AppCompatActivity {
                             player.play();
                             return;
                         }
-                        // If playback ended prematurely far before the end of the program (e.g. server closed socket mid-stream)
-                        if (dur > 60000L && pos >= 3000L && pos < (dur - 45000L) && replayPrematureEndRetries < 4) {
+                        if (endedAction == REPLAY_ACTION_RECONNECT && player != null) {
                             replayPrematureEndRetries++;
                             showZapFeedback(getString(R.string.replay_short_label), getString(R.string.replay_reconnecting));
-                            long resumePos = Math.max(0L, pos - 2000L);
+                            long resumePos = computeReplayReconnectPosMs(pos);
                             player.seekTo(curIdx, resumePos);
                             player.prepare();
                             player.play();
@@ -1504,15 +1692,15 @@ public class PlayerActivity extends AppCompatActivity {
         }
     }
 
-    private String formatTimeMs(long ms) {
+    static String formatTimeMs(long ms) {
         long totalSec = Math.max(0L, ms / 1000L);
         long hours = totalSec / 3600L;
         long minutes = (totalSec % 3600L) / 60L;
         long seconds = totalSec % 60L;
         if (hours > 0) {
-            return String.format("%dh %02dmin", hours, minutes);
+            return String.format(Locale.US, "%dh %02dmin", hours, minutes);
         }
-        return String.format("%02d:%02d", minutes, seconds);
+        return String.format(Locale.US, "%02d:%02d", minutes, seconds);
     }
 
     private long getSavedPositionForUrl(String url) {
@@ -1526,14 +1714,10 @@ public class PlayerActivity extends AppCompatActivity {
                 long pos = item.optLong("positionMs", 0L);
                 long dur = item.optLong("durationMs", 0L);
                 boolean completed = item.optBoolean("completed", false);
-                if (completed) return 0L;
-                if (dur > 0 && (pos >= dur - 45000L || ((double) pos / dur) >= 0.94)) {
-                    return 0L;
-                }
-                return pos;
+                return resolveResumePositionMs(pos, dur, completed);
             }
         } catch (Exception e) {
-            android.util.Log.w("KeoTV/PlayerActivity", "Échec lecture position VOD enregistrée", e);
+            LogSafe.w("KeoTV/PlayerActivity", "Échec lecture position VOD enregistrée", e);
         }
         return 0L;
     }
@@ -1549,7 +1733,7 @@ public class PlayerActivity extends AppCompatActivity {
                 prefs.edit().putString(KEY_POSITIONS_JSON, root.toString()).apply();
             }
         } catch (Exception e) {
-            android.util.Log.w("KeoTV/PlayerActivity", "Échec suppression position VOD enregistrée", e);
+            LogSafe.w("KeoTV/PlayerActivity", "Échec suppression position VOD enregistrée", e);
         }
     }
 
@@ -1563,12 +1747,9 @@ public class PlayerActivity extends AppCompatActivity {
 
             long pos = player.getCurrentPosition();
             long dur = player.getDuration();
-            if (dur <= 0 || dur == C.TIME_UNSET) return;
+            if (!shouldSavePlaybackPosition(pos, dur, forceCompleted)) return;
 
-            // Do not save if user watched less than 15 seconds and not completed
-            if (!forceCompleted && pos < 15000L) return;
-
-            boolean isCompleted = forceCompleted || (dur > 60000L && (pos >= dur - 45000L || ((double) pos / dur) >= 0.94));
+            boolean isCompleted = isPlaybackCompleted(pos, dur, forceCompleted);
             String title = (idx < pendingTitles.size()) ? pendingTitles.get(idx) : "";
             long now = System.currentTimeMillis();
 
@@ -1606,7 +1787,7 @@ public class PlayerActivity extends AppCompatActivity {
             prefs.edit().putString(KEY_POSITIONS_JSON, root.toString()).apply();
             lastSavedPositionAtMs = now;
         } catch (Exception e) {
-            android.util.Log.w("KeoTV/PlayerActivity", "Échec sauvegarde position VOD", e);
+            LogSafe.w("KeoTV/PlayerActivity", "Échec sauvegarde position VOD", e);
         }
     }
 
@@ -1661,31 +1842,21 @@ public class PlayerActivity extends AppCompatActivity {
 
         TrackSelectionParameters.Builder builder = player.getTrackSelectionParameters().buildUpon();
 
-        if (audioPref != null && !audioPref.isEmpty()) {
-            String lower = audioPref.trim().toLowerCase();
-            if (lower.contains("vf") || lower.contains("fr")) {
-                builder.setPreferredAudioLanguages("fra", "fre", "fr");
-            } else if (lower.contains("vo") || lower.contains("en") || lower.contains("eng")) {
-                builder.setPreferredAudioLanguages("eng", "en", "original", "und");
-            } else {
-                builder.setPreferredAudioLanguages(lower);
-            }
+        String[] audioLangs = resolvePreferredAudioLanguages(audioPref);
+        if (audioLangs != null) {
+            builder.setPreferredAudioLanguages(audioLangs);
         }
 
         if (subPref != null && !subPref.isEmpty()) {
-            String lower = subPref.trim().toLowerCase();
-            if (lower.equals("none") || lower.equals("sans") || lower.equals("off")) {
+            if (isSubtitleDisabledPref(subPref)) {
                 builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true);
                 builder.setPreferredTextLanguages();
-            } else if (lower.contains("fr")) {
-                builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false);
-                builder.setPreferredTextLanguages("fra", "fre", "fr");
-            } else if (lower.contains("en")) {
-                builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false);
-                builder.setPreferredTextLanguages("eng", "en");
             } else {
                 builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false);
-                builder.setPreferredTextLanguages(lower);
+                String[] subLangs = resolvePreferredSubtitleLanguages(subPref);
+                if (subLangs != null) {
+                    builder.setPreferredTextLanguages(subLangs);
+                }
             }
         }
 
@@ -1715,20 +1886,11 @@ public class PlayerActivity extends AppCompatActivity {
 
         // Apply audio override if an exact matching track is found and not currently selected
         if (audioPref != null && !audioPref.isEmpty()) {
-            String lower = audioPref.toLowerCase();
             for (Tracks.Group group : tracks.getGroups()) {
                 if (group.getType() == C.TRACK_TYPE_AUDIO) {
                     for (int i = 0; i < group.length; i++) {
                         Format f = group.getTrackFormat(i);
-                        String lang = f.language != null ? f.language.toLowerCase() : "";
-                        String label = f.label != null ? f.label.toLowerCase() : "";
-                        boolean matches = (!lang.isEmpty() && (lang.contains(lower) || lower.contains(lang))) ||
-                                          (!label.isEmpty() && (label.contains(lower) || lower.contains(label)));
-                        if ((lower.contains("vo") || lower.contains("en")) && (lang.contains("en") || lang.contains("eng") || label.contains("eng") || label.contains("english"))) {
-                            matches = true;
-                        } else if ((lower.contains("vf") || lower.contains("fr")) && (lang.contains("fr") || lang.contains("fre") || lang.contains("fra") || label.contains("french") || label.contains("francais"))) {
-                            matches = true;
-                        }
+                        boolean matches = matchesAudioTrackPref(audioPref, f.language, f.label);
                         if (matches && !group.isTrackSelected(i)) {
                             builder.setOverrideForType(new TrackSelectionOverride(group.getMediaTrackGroup(), Collections.singletonList(i)));
                             changed = true;
@@ -1741,8 +1903,7 @@ public class PlayerActivity extends AppCompatActivity {
 
         // Apply subtitles override
         if (subPref != null && !subPref.isEmpty()) {
-            String lower = subPref.toLowerCase();
-            if (lower.equals("off") || lower.equals("none") || lower.equals("sans")) {
+            if (isSubtitleDisabledPref(subPref)) {
                 if (!player.getTrackSelectionParameters().disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)) {
                     builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true);
                     changed = true;
@@ -1753,15 +1914,7 @@ public class PlayerActivity extends AppCompatActivity {
                     if (group.getType() == C.TRACK_TYPE_TEXT) {
                         for (int i = 0; i < group.length; i++) {
                             Format f = group.getTrackFormat(i);
-                            String lang = f.language != null ? f.language.toLowerCase() : "";
-                            String label = f.label != null ? f.label.toLowerCase() : "";
-                            boolean matches = (!lang.isEmpty() && (lang.contains(lower) || lower.contains(lang))) ||
-                                              (!label.isEmpty() && (label.contains(lower) || lower.contains(label)));
-                            if (lower.contains("fr") && (lang.contains("fr") || lang.contains("fra") || lang.contains("fre") || label.contains("french") || label.contains("francais"))) {
-                                matches = true;
-                            } else if (lower.contains("en") && (lang.contains("en") || lang.contains("eng") || label.contains("english"))) {
-                                matches = true;
-                            }
+                            boolean matches = matchesSubtitleTrackPref(subPref, f.language, f.label);
                             if (matches && !group.isTrackSelected(i)) {
                                 builder.setOverrideForType(new TrackSelectionOverride(group.getMediaTrackGroup(), Collections.singletonList(i)));
                                 changed = true;
@@ -1903,17 +2056,9 @@ public class PlayerActivity extends AppCompatActivity {
         MediaItem.Builder builder = new MediaItem.Builder()
                 .setUri(url)
                 .setMediaMetadata(new androidx.media3.common.MediaMetadata.Builder().setTitle(title).build());
-        if (url != null) {
-            String lower = url.toLowerCase();
-            if (lower.contains(".m3u8")) {
-                builder.setMimeType(MimeTypes.APPLICATION_M3U8);
-            } else if (lower.contains(".mpd")) {
-                builder.setMimeType(MimeTypes.APPLICATION_MPD);
-            } else if (!isReplayCascade && (lower.endsWith(".ts") || lower.contains(".ts?"))) {
-                builder.setMimeType(MimeTypes.VIDEO_MP2T);
-            }
-            // Do not force VIDEO_MP2T on timeshift.php or extensionless endpoints
-            // so ExoPlayer automatically sniffs Content-Type header / stream format
+        String mimeType = inferMimeType(url, isReplayCascade);
+        if (mimeType != null) {
+            builder.setMimeType(mimeType);
         }
         return builder.build();
     }
@@ -2086,7 +2231,7 @@ public class PlayerActivity extends AppCompatActivity {
                     }
                 }
             } catch (Exception e) {
-                android.util.Log.w("KeoTV/PlayerActivity", "Échec récupération EPG dynamique lecteur", e);
+                LogSafe.w("KeoTV/PlayerActivity", "Échec récupération EPG dynamique lecteur", e);
             }
         });
     }
@@ -2154,20 +2299,7 @@ public class PlayerActivity extends AppCompatActivity {
     }
 
     private long parseTimestamp(String rawTs, String dateStr) {
-        try {
-            if (!TextUtils.isEmpty(rawTs)) {
-                long val = Long.parseLong(rawTs.trim());
-                return val > 10000000000L ? (val / 1000) : val;
-            }
-            if (!TextUtils.isEmpty(dateStr)) {
-                SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
-                Date d = sdf.parse(dateStr.trim());
-                if (d != null) return d.getTime() / 1000;
-            }
-        } catch (Exception ignored) {
-            // ignoré volontairement : format d'horodatage EPG facultatif invalide
-        }
-        return 0L;
+        return parseEpgTimestampSec(rawTs, dateStr);
     }
 
     private void hideOsdImmediately() {
@@ -2227,22 +2359,18 @@ public class PlayerActivity extends AppCompatActivity {
 
         // 1. If this is a Replay / Catchup stream (!isLive and multiple fallback URLs were provided)
         if (isReplayCascade) {
-            // A. If replay playback was already established and we were streaming mid-program:
-            // DO NOT cascade to the next format URL! Reconnect in-place on the working URL.
-            if (replayPlaybackEstablished && lastGoodReplayPos > 3000L) {
-                if (replayMidStreamRetries < 4) {
-                    replayMidStreamRetries++;
-                    showZapFeedback(getString(R.string.replay_short_label), getString(R.string.replay_reconnecting_retry, replayMidStreamRetries));
-                    long resumePos = Math.max(0L, lastGoodReplayPos - 2000L);
-                    player.seekTo(index, resumePos);
-                    player.prepare();
-                    player.play();
-                    return;
-                }
+            int replayAction = decideReplayErrorAction(
+                    replayPlaybackEstablished, lastGoodReplayPos, replayMidStreamRetries, index, player.getMediaItemCount());
+            if (replayAction == REPLAY_ACTION_RECONNECT) {
+                replayMidStreamRetries++;
+                showZapFeedback(getString(R.string.replay_short_label), getString(R.string.replay_reconnecting_retry, replayMidStreamRetries));
+                long resumePos = computeReplayReconnectPosMs(lastGoodReplayPos);
+                player.seekTo(index, resumePos);
+                player.prepare();
+                player.play();
+                return;
             }
-
-            // B. If initial startup probe failed (or mid-stream retries exhausted), try the next URL format:
-            if (index < player.getMediaItemCount() - 1) {
+            if (replayAction == REPLAY_ACTION_NEXT_CANDIDATE) {
                 replayPlaybackEstablished = false;
                 lastGoodReplayPos = 0L;
                 replayMidStreamRetries = 0;
@@ -2257,22 +2385,11 @@ public class PlayerActivity extends AppCompatActivity {
         // 2. Many Xtream panels only serve live streams as raw MPEG-TS: retry with .ts (or .m3u8)
         if (current != null && current.localConfiguration != null) {
             String uri = current.localConfiguration.uri.toString();
-            if (uri.endsWith(".m3u8") && !triedTsFallback.contains(index)) {
+            String fallbackUri = computeStreamExtensionFallbackUrl(uri);
+            if (fallbackUri != null && !triedTsFallback.contains(index)) {
                 triedTsFallback.add(index);
-                String tsUri = uri.substring(0, uri.length() - 5) + ".ts";
                 MediaItem replacement = new MediaItem.Builder()
-                        .setUri(tsUri)
-                        .setMediaMetadata(current.mediaMetadata)
-                        .build();
-                player.replaceMediaItem(index, replacement);
-                player.prepare();
-                player.play();
-                return;
-            } else if (uri.endsWith(".ts") && !triedTsFallback.contains(index)) {
-                triedTsFallback.add(index);
-                String m3u8Uri = uri.substring(0, uri.length() - 3) + ".m3u8";
-                MediaItem replacement = new MediaItem.Builder()
-                        .setUri(m3u8Uri)
+                        .setUri(fallbackUri)
                         .setMediaMetadata(current.mediaMetadata)
                         .build();
                 player.replaceMediaItem(index, replacement);
@@ -2285,17 +2402,9 @@ public class PlayerActivity extends AppCompatActivity {
         String details = error.getErrorCodeName();
         Throwable cause = error.getCause();
         if (cause instanceof HttpDataSource.InvalidResponseCodeException) {
-            int code = ((HttpDataSource.InvalidResponseCodeException) cause).responseCode;
-            details = "HTTP " + code;
-            if (code == 401 || code == 403) {
-                details += " (accès refusé par le serveur : abonnement expiré ou nombre de connexions atteint)";
-            } else if (code == 404) {
-                details += " (flux ou archive replay introuvable sur le serveur)";
-            } else if (code == 884 || code == 509 || code == 429) {
-                details += " (trop de connexions simultanées)";
-            }
+            details = formatHttpErrorDetails(((HttpDataSource.InvalidResponseCodeException) cause).responseCode);
         } else if (cause != null && cause.getMessage() != null) {
-            details += " - " + cause.getMessage();
+            details += " - " + LogSafe.redact(cause.getMessage());
         }
         errorView.setText(getString(R.string.player_err_title) + "\n" + details + "\n\n" + getString(R.string.player_err_retry_hint));
         errorView.setVisibility(View.VISIBLE);
@@ -2524,7 +2633,7 @@ public class PlayerActivity extends AppCompatActivity {
         }
         lastZapDirection = direction;
         int currentIdx = player.getCurrentMediaItemIndex();
-        int targetIdx = (currentIdx + direction + total) % total;
+        int targetIdx = computeZapTargetIndex(currentIdx, direction, total);
 
         boolean swapped = trySwapToPrefetched(targetIdx);
         if (!swapped) {
@@ -2574,7 +2683,7 @@ public class PlayerActivity extends AppCompatActivity {
         if (player == null || !isLive || isReplayCascade || isFinishing() || singleStreamMode) return;
         int total = player.getMediaItemCount();
         if (total <= 1) return;
-        int targetIdx = (player.getCurrentMediaItemIndex() + lastZapDirection + total) % total;
+        int targetIdx = computeZapTargetIndex(player.getCurrentMediaItemIndex(), lastZapDirection, total);
         if (prefetchPlayer != null && prefetchTargetIdx == targetIdx) return; // already warm
 
         releasePrefetchPlayer();
@@ -2711,9 +2820,8 @@ public class PlayerActivity extends AppCompatActivity {
     private void seekRelative(long deltaMs) {
         if (player == null) return;
         long pos = player.getCurrentPosition();
-        long target = Math.max(0, pos + deltaMs);
         long dur = player.getDuration();
-        if (dur > 0 && target > dur) target = dur;
+        long target = computeSeekTargetMs(pos, deltaMs, dur);
         player.seekTo(target);
         if (isReplayCascade) {
             lastGoodReplayPos = target;
@@ -2776,7 +2884,7 @@ public class PlayerActivity extends AppCompatActivity {
                 }
             });
         } catch (Exception e) {
-            android.util.Log.w("KeoTV/PlayerActivity", "Échec mise à jour des libellés audio/sous-titres", e);
+            LogSafe.w("KeoTV/PlayerActivity", "Échec mise à jour des libellés audio/sous-titres", e);
         }
     }
 

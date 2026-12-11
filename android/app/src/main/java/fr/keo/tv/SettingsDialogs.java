@@ -82,7 +82,7 @@ final class SettingsDialogs {
             Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(urlStr));
             host.startActivity(intent);
         } catch (Exception e) {
-            Toast.makeText(host, host.getString(R.string.link_open_error, e.getMessage()), Toast.LENGTH_SHORT).show();
+            Toast.makeText(host, host.getString(R.string.link_open_error, LogSafe.redact(e.getMessage())), Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -355,7 +355,7 @@ final class SettingsDialogs {
             // Chaînes masquées
             final int idxHidden = listContainer.getChildCount();
             int hiddenCount = 0;
-            try { hiddenCount = host.db.getHiddenChannelCount(); } catch (Throwable ignored) { Log.w(MainActivity.TAG, "Non-fatal error caught", ignored); }
+            try { hiddenCount = host.db.getHiddenChannelCount(); } catch (Throwable ignored) { LogSafe.w(MainActivity.TAG, "Non-fatal error caught", ignored); }
             listContainer.addView(createSettingsCard("🙈",
                     hiddenCount > 0
                             ? host.getString(R.string.settings_hidden_title_count, hiddenCount)
@@ -466,7 +466,7 @@ final class SettingsDialogs {
             });
             dialog.show();
         } catch (Throwable t) {
-            Log.e(MainActivity.TAG, "Failed to show settings dialog", t);
+            LogSafe.e(MainActivity.TAG, "Failed to show settings dialog", t);
         }
     }
 
@@ -1789,7 +1789,7 @@ final class SettingsDialogs {
                             host.db.hideChannel(hideId, hideGroup);
                             host.pushAccountsToCloud(false);
                         } catch (Throwable t) {
-                            Log.e(MainActivity.TAG, "hideChannel failed", t);
+                            LogSafe.e(MainActivity.TAG, "hideChannel failed", t);
                         }
                         host.runOnUiThread(() -> {
                             if (host.isFinishing() || host.isDestroyed()) return;
@@ -2002,7 +2002,7 @@ final class SettingsDialogs {
             });
             dialog.show();
         } catch (Throwable t) {
-            Log.e(MainActivity.TAG, "Failed to show diagnostic dialog", t);
+            LogSafe.e(MainActivity.TAG, "Failed to show diagnostic dialog", t);
         }
     }
 
@@ -2031,13 +2031,13 @@ final class SettingsDialogs {
                             Toast.makeText(host, host.getString(R.string.reset_done), Toast.LENGTH_LONG).show();
                             host.mainHandler.postDelayed(host::showCloudSyncDialog, 400);
                         } catch (Exception e) {
-                            Toast.makeText(host, host.getString(R.string.reset_err, e.getMessage()), Toast.LENGTH_LONG).show();
+                            Toast.makeText(host, host.getString(R.string.reset_err, LogSafe.redact(e.getMessage())), Toast.LENGTH_LONG).show();
                         }
                     })
                     .setNegativeButton(host.getString(R.string.btn_cancel), null)
                     .show();
         } catch (Throwable t) {
-            Log.e(MainActivity.TAG, "Failed to show reset dialog", t);
+            LogSafe.e(MainActivity.TAG, "Failed to show reset dialog", t);
         }
     }
 }

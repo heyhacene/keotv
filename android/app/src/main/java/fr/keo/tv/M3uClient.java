@@ -221,16 +221,15 @@ public final class M3uClient {
 
     private static int findExtInfTitleComma(String line) {
         boolean inQuotes = false;
-        int lastCommaOutsideQuotes = -1;
         for (int i = 0; i < line.length(); i++) {
             char c = line.charAt(i);
             if (c == '"') {
                 inQuotes = !inQuotes;
             } else if (c == ',' && !inQuotes) {
-                lastCommaOutsideQuotes = i;
+                return i;
             }
         }
-        return lastCommaOutsideQuotes;
+        return -1;
     }
 
     private static boolean isVodStream(String url, String groupTitle) {
@@ -328,11 +327,12 @@ public final class M3uClient {
                     if (callback != null) callback.onSuccess(liveCnt, vodCnt, 0);
                 });
             } catch (final Exception e) {
-                Log.e(TAG, "M3U sync error: " + e.getMessage());
+                LogSafe.e(TAG, "M3U sync error", e);
                 final String hostHint = TlsTrust.hostOf(rawUrl);
                 mainHandler.post(() -> {
                     if (callback == null) return;
-                    String err = e.getMessage() != null ? e.getMessage() : e.toString();
+                    String rawErr = e.getMessage() != null ? e.getMessage() : e.toString();
+                    String err = LogSafe.redact(rawErr);
                     if (TlsTrust.isCertificateProblem(e) && hostHint != null) {
                         err = XtreamClient.TLS_ERROR_PREFIX + hostHint + "::" + err;
                     }
@@ -431,7 +431,7 @@ public final class M3uClient {
                 dispatchXmltvMatch(parsed.get(keyLower), mainHandler, callback);
             } catch (Exception e) {
                 mainHandler.post(() -> {
-                    if (callback != null) callback.onError(e.getMessage() != null ? e.getMessage() : "Erreur XMLTV");
+                    if (callback != null) callback.onError(e.getMessage() != null ? LogSafe.redact(e.getMessage()) : "Erreur XMLTV");
                 });
             }
         });

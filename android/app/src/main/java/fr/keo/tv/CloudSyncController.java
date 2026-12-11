@@ -201,7 +201,7 @@ final class CloudSyncController {
             });
             dialog.show();
         } catch (Throwable t) {
-            Log.e(MainActivity.TAG, "Failed to show cloud sync dialog", t);
+            LogSafe.e(MainActivity.TAG, "Failed to show cloud sync dialog", t);
         }
     }
 
@@ -262,7 +262,7 @@ final class CloudSyncController {
                 ke.putBoolean("pref_show_for_you", setObj.get("show_for_you").getAsBoolean());
             }
             ke.apply();
-        } catch (Exception ignored) { Log.w(MainActivity.TAG, "Non-fatal error caught", ignored); }
+        } catch (Exception ignored) { LogSafe.w(MainActivity.TAG, "Non-fatal error caught", ignored); }
     }
     JsonObject gatherLocalSettingsJson() {
         SharedPreferences prefs = host.getSharedPreferences("keotv_prefs", Context.MODE_PRIVATE);
@@ -399,7 +399,7 @@ final class CloudSyncController {
                         }
                         posPrefs.edit().putString(PlayerActivity.KEY_POSITIONS_JSON, root.toString()).apply();
                     } catch (Exception posEx) {
-                        Log.w(MainActivity.TAG, "Error restoring positions: " + posEx.getMessage());
+                        LogSafe.w(MainActivity.TAG, "Error restoring positions", posEx);
                     }
                 }
 
@@ -430,7 +430,7 @@ final class CloudSyncController {
                 });
 
             } catch (Exception e) {
-                final String err = e.getMessage() != null ? e.getMessage() : "Erreur inconnue";
+                final String err = e.getMessage() != null ? LogSafe.redact(e.getMessage()) : "Erreur inconnue";
                 host.runOnUiThread(() -> {
                     if (host.tvStatusBadge != null) host.tvStatusBadge.setText("❌ Erreur");
                     Toast.makeText(host, "Erreur de rapatriement : " + err, Toast.LENGTH_LONG).show();
@@ -512,17 +512,17 @@ final class CloudSyncController {
                                 Toast.LENGTH_LONG).show());
                     }
                 } else {
-                    Log.w(MainActivity.TAG, "Cloud push failed HTTP " + res.httpCode + ": " + res.error);
+                    LogSafe.w(MainActivity.TAG, "Cloud push failed HTTP " + res.httpCode + ": " + res.error);
                     if (showToast) {
                         host.runOnUiThread(() -> Toast.makeText(host,
-                                "❌ Erreur sauvegarde Cloud (HTTP " + res.httpCode + ") : " + res.error,
+                                "❌ Erreur sauvegarde Cloud (HTTP " + res.httpCode + ") : " + LogSafe.redact(res.error),
                                 Toast.LENGTH_LONG).show());
                     }
                 }
             } catch (Exception e) {
-                Log.e(MainActivity.TAG, "Failed to push to cloud", e);
+                LogSafe.e(MainActivity.TAG, "Failed to push to cloud", e);
                 if (showToast) {
-                    final String err = e.getMessage() != null ? e.getMessage() : "Erreur réseau";
+                    final String err = e.getMessage() != null ? LogSafe.redact(e.getMessage()) : "Erreur réseau";
                     host.runOnUiThread(() -> Toast.makeText(host, "❌ Erreur sauvegarde Cloud : " + err, Toast.LENGTH_LONG).show());
                 }
             }
@@ -668,7 +668,7 @@ final class CloudSyncController {
                 }
 
             } catch (Exception e) {
-                Log.w(MainActivity.TAG, "Silent cloud sync error: " + e.getMessage());
+                LogSafe.w(MainActivity.TAG, "Silent cloud sync error", e);
             }
         });
     }

@@ -87,7 +87,7 @@ final class VodDetailDialogs {
             if (item != null) {
                 return item.optLong("positionMs", 0L);
             }
-        } catch (Exception ignored) { Log.w(MainActivity.TAG, "Non-fatal error caught", ignored); }
+        } catch (Exception ignored) { LogSafe.w(MainActivity.TAG, "Non-fatal error caught", ignored); }
         return 0L;
     }
 
@@ -98,7 +98,7 @@ final class VodDetailDialogs {
             String jsonStr = prefs.getString(PlayerActivity.KEY_POSITIONS_JSON, "{}");
             org.json.JSONObject root = new org.json.JSONObject(jsonStr);
             return root.optJSONObject("series_" + seriesId);
-        } catch (Exception ignored) { Log.w(MainActivity.TAG, "Non-fatal error caught", ignored); }
+        } catch (Exception ignored) { LogSafe.w(MainActivity.TAG, "Non-fatal error caught", ignored); }
         return null;
     }
 
@@ -423,7 +423,7 @@ final class VodDetailDialogs {
                     bindDirectorHeaderButton(btnDir, tvDir, item.director, dialog, item);
                     populateActorChips(layoutActorsContainer, item.director, item.cast, dialog, item, firstActor);
                 });
-            } catch (Exception ignored) { Log.w(MainActivity.TAG, "Non-fatal error caught", ignored); }
+            } catch (Exception ignored) { LogSafe.w(MainActivity.TAG, "Non-fatal error caught", ignored); }
         });
     }
 
@@ -566,7 +566,7 @@ final class VodDetailDialogs {
                                 int hours = secs / 3600;
                                 int mins = (secs % 3600) / 60;
                                 tvDuration.setText(" • " + (hours > 0 ? hours + "h " : "") + mins + "m");
-                            } catch (Exception ignored) { Log.w(MainActivity.TAG, "Non-fatal error caught", ignored); }
+                            } catch (Exception ignored) { LogSafe.w(MainActivity.TAG, "Non-fatal error caught", ignored); }
                         }
                         if (info.has("genre") && !info.get("genre").isJsonNull()) {
                             tvGenre.setText(" • " + info.get("genre").getAsString());
@@ -639,7 +639,7 @@ final class VodDetailDialogs {
 
                     @Override
                     public void onError(String error) {
-                        Log.e(MainActivity.TAG, "Vod info error: " + error);
+                        LogSafe.e(MainActivity.TAG, "Vod info error: " + error);
                     }
                 });
             }
@@ -726,7 +726,7 @@ final class VodDetailDialogs {
             btnPlay.requestFocus();
 
         } catch (Throwable t) {
-            Log.e(MainActivity.TAG, "Failed to show movie detail dialog", t);
+            LogSafe.e(MainActivity.TAG, "Failed to show movie detail dialog", t);
         }
     }
 
@@ -1016,7 +1016,7 @@ final class VodDetailDialogs {
             }
 
         } catch (Throwable t) {
-            Log.e(MainActivity.TAG, "Failed to show series detail dialog", t);
+            LogSafe.e(MainActivity.TAG, "Failed to show series detail dialog", t);
         }
     }
 
