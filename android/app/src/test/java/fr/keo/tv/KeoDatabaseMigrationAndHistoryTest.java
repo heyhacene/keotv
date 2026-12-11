@@ -10,7 +10,6 @@ import androidx.test.core.app.ApplicationProvider;
 import org.json.JSONObject;
 import org.junit.After;
 import org.junit.Before;
-import org.junit.Ignore;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
@@ -279,7 +278,6 @@ public class KeoDatabaseMigrationAndHistoryTest {
         assertEquals("1", db.getSetting("backfill_playlist_id_v7", "0"));
     }
 
-    @Ignore("Bug détecté dans KeoDatabase.ensureColumnsExist : ALTER TABLE ... ADD COLUMN playlist_id TEXT DEFAULT 'active_xtream' pré-remplit déjà 'active_xtream' sur les lignes existantes, donc UPDATE ... WHERE playlist_id IS NULL OR playlist_id = '' ne rattache pas les anciennes catégories/chaînes si la playlist existante a un ID personnalisé différent de 'active_xtream'.")
     @Test
     public void migrateFromV6ToV7WithCustomLegacyPlaylistIdBackfillsRowsToExistingPlaylist() {
         SQLiteDatabase raw = createLegacyDbFile(6);
@@ -292,6 +290,9 @@ public class KeoDatabaseMigrationAndHistoryTest {
         db = new KeoDatabase(context);
         List<KeoDatabase.CategoryItem> cats = db.getCategories("vod", false, "pl_custom_legacy");
         assertEquals(1, cats.size());
+        List<KeoDatabase.ChannelItem> channels = db.getChannelsByGroup("grp_custom");
+        assertEquals(1, channels.size());
+        assertEquals("pl_custom_legacy", channels.get(0).playlistId);
     }
 
     @Test

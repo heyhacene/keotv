@@ -73,6 +73,8 @@ public class KeoDatabase extends SQLiteOpenHelper {
         ensureColIfMissing(db, chCols, "channels", "rating", "TEXT");
 
         Set<String> catCols = getTableColumnsLower(db, "categories");
+        boolean addedCatPl = !catCols.contains("playlist_id");
+        boolean addedChPl = !chCols.contains("playlist_id");
         ensureColIfMissing(db, catCols, "categories", "is_adult", "INTEGER DEFAULT 0");
         ensureColIfMissing(db, catCols, "categories", "is_hidden", "INTEGER DEFAULT 0");
         ensureColIfMissing(db, catCols, "categories", "playlist_id", "TEXT DEFAULT 'active_xtream'");
@@ -94,6 +96,7 @@ public class KeoDatabase extends SQLiteOpenHelper {
                     + "playlist_id TEXT DEFAULT 'active_xtream', "
                     + "PRIMARY KEY (channel_id, actor_name))");
             Set<String> actorCols = getTableColumnsLower(db, "movie_actors");
+            boolean addedActorPl = !actorCols.contains("playlist_id");
             ensureColIfMissing(db, actorCols, "movie_actors", "playlist_id", "TEXT DEFAULT 'active_xtream'");
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_actor_name ON movie_actors(actor_name)");
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_actor_channel ON movie_actors(channel_id)");
@@ -137,8 +140,18 @@ public class KeoDatabase extends SQLiteOpenHelper {
                         // ignoré volontairement : fermeture du curseur SQLite
                     }
                 }
-                db.execSQL("UPDATE categories SET playlist_id = ? WHERE playlist_id IS NULL OR playlist_id = ''", new Object[]{fallbackPlId});
-                db.execSQL("UPDATE channels SET playlist_id = ? WHERE playlist_id IS NULL OR playlist_id = ''", new Object[]{fallbackPlId});
+                String catWhere = addedCatPl
+                        ? "playlist_id IS NULL OR playlist_id = '' OR playlist_id = 'active_xtream'"
+                        : "playlist_id IS NULL OR playlist_id = ''";
+                String chWhere = addedChPl
+                        ? "playlist_id IS NULL OR playlist_id = '' OR playlist_id = 'active_xtream'"
+                        : "playlist_id IS NULL OR playlist_id = ''";
+                String actorWhere = addedActorPl
+                        ? "playlist_id IS NULL OR playlist_id = '' OR playlist_id = 'active_xtream'"
+                        : "playlist_id IS NULL OR playlist_id = ''";
+                db.execSQL("UPDATE categories SET playlist_id = ? WHERE " + catWhere, new Object[]{fallbackPlId});
+                db.execSQL("UPDATE channels SET playlist_id = ? WHERE " + chWhere, new Object[]{fallbackPlId});
+                db.execSQL("UPDATE movie_actors SET playlist_id = ? WHERE " + actorWhere, new Object[]{fallbackPlId});
                 db.execSQL("UPDATE playlists SET color_hex = '#38BDF8' WHERE color_hex IS NULL OR color_hex = ''");
                 db.execSQL("UPDATE playlists SET is_enabled = 1 WHERE is_enabled IS NULL");
                 db.execSQL("UPDATE playlists SET sort_order = 0 WHERE sort_order IS NULL");
